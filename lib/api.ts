@@ -67,12 +67,37 @@ export interface InstrumentSuggestion {
 }
 
 /** Instrument search results (stocks/ETFs from the market provider, or crypto); empty on any failure. */
+function toSuggestion(row: unknown, kind: 'stock' | 'crypto'): InstrumentSuggestion[] {
+  if (!row || typeof row !== 'object') return [];
+  const r = row as Record<string, unknown>;
+  if (typeof r.symbol !== 'string' || !r.symbol.trim()) return [];
+  const rawType = typeof r.type === 'string' ? r.type.toUpperCase() : '';
+  return [{
+    symbol: r.symbol.trim().toUpperCase(),
+    name: typeof r.name === 'string' ? r.name : '',
+    exchange: typeof r.exchange === 'string' ? r.exchange : '',
+    currency: typeof r.currency === 'string' ? r.currency : '',
+    type: rawType || (kind === 'crypto' ? 'CRYPTO' : ''),
+  }];
+}
+
 export async function fetchInstrumentSuggestions(query: string, kind: 'stock' | 'crypto'): Promise<InstrumentSuggestion[]> {
   const accessToken = await getAccessToken();
   const trimmed = query.trim();
   if (!accessToken || trimmed.length < 2) return [];
+  // Stocks, ETFs, metals and crypto come from one catalog search (name, ticker or ISIN);
+  // an API without it still has the provider searches.
+  const query = encodeURIComponent(trimmed);
+  const catalog = await fetch(`${API_URL}/api/instruments/search/?query=${query}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: 'no-store',
+  }).catch(() => null);
+  if (catalog?.ok) {
+    const rows: unknown = await catalog.json();
+    if (Array.isArray(rows)) return rows.flatMap(row => toSuggestion(row, kind)).slice(0, 10);
+  }
   const path = kind === 'crypto' ? 'crypto-search' : 'stock-search';
-  const res = await fetch(`${API_URL}/api/${path}/?query=${encodeURIComponent(trimmed)}`, {
+  const res = await fetch(`${API_URL}/api/${path}/?query=${query}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
     cache: 'no-store',
   });

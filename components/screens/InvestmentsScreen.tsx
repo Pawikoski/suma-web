@@ -412,7 +412,7 @@ function HoldingFormModal({
     if (query.length < 2 || query === searchedQuery) return;
     let cancelled = false;
     const timer = setTimeout(() => {
-      searchInstrumentsAction({ query, investmentType })
+      searchInstrumentsAction({ query, investmentType: investmentType === 'PRECIOUS_METAL' ? 'STOCK' : investmentType })
         .then(result => { if (!cancelled) setSuggestions(result); })
         .catch(() => { if (!cancelled) setSuggestions([]); });
     }, 350);
@@ -420,7 +420,10 @@ function HoldingFormModal({
   }, [holding, name, symbol, investmentType, searchedQuery]);
 
   const pickSuggestion = (suggestion: InstrumentSuggestion) => {
-    const nextType: InvestmentType = suggestion.type === 'ETF' ? 'ETF' : suggestion.type === 'CRYPTO' ? 'CRYPTO' : investmentType === 'CRYPTO' ? 'STOCK' : investmentType === 'PRECIOUS_METAL' ? 'STOCK' : suggestion.type === 'EQUITY' ? 'STOCK' : investmentType;
+    const nextType: InvestmentType = suggestion.type === 'ETF' ? 'ETF'
+      : suggestion.type === 'CRYPTO' ? 'CRYPTO'
+      : suggestion.type === 'METAL' ? 'PRECIOUS_METAL'
+      : 'STOCK';
     setSymbol(suggestion.symbol);
     setName(suggestion.name || suggestion.symbol);
     setInvestmentType(nextType);
