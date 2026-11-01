@@ -87,8 +87,8 @@ export async function fetchInstrumentSuggestions(query: string, kind: 'stock' | 
   if (!accessToken || trimmed.length < 2) return [];
   // Stocks, ETFs, metals and crypto come from one catalog search (name, ticker or ISIN);
   // an API without it still has the provider searches.
-  const query = encodeURIComponent(trimmed);
-  const catalog = await fetch(`${API_URL}/api/instruments/search/?query=${query}`, {
+  const encodedQuery = encodeURIComponent(trimmed);
+  const catalog = await fetch(`${API_URL}/api/instruments/search/?query=${encodedQuery}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
     cache: 'no-store',
   }).catch(() => null);
@@ -97,7 +97,7 @@ export async function fetchInstrumentSuggestions(query: string, kind: 'stock' | 
     if (Array.isArray(rows)) return rows.flatMap(row => toSuggestion(row, kind)).slice(0, 10);
   }
   const path = kind === 'crypto' ? 'crypto-search' : 'stock-search';
-  const res = await fetch(`${API_URL}/api/${path}/?query=${query}`, {
+  const res = await fetch(`${API_URL}/api/${path}/?query=${encodedQuery}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
     cache: 'no-store',
   });

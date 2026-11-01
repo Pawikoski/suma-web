@@ -13,6 +13,25 @@ const page = { request_id: 'audit', new_sync_token: null, has_more: true,
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('retains the legacy Internet marker and website across upload and restore', async () => {
+  const transaction = { id: 'online', type: 'EXPENSE', total_amount: '1.00', from_account_id: 'a',
+    to_account_id: null, notes: null, count_in_summary: true,
+    account_currency: 'PLN', date_time: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:00:00Z',
+    version: 1, location_lat: 91, location_lng: 181, location_name: 'Internet', location_address: 'shop.example' };
+  const response = { ...page, has_more: false, next_restore_cursor: null, new_sync_token: '501',
+    server_changes: { ...empty, transactions: [transaction] } };
+  const mock = vi.fn().mockResolvedValue({ ok: true, json: async () => response });
+  vi.stubGlobal('fetch', mock);
+  const uploaded = await postSyncChanges({ transactions: [transaction] });
+  expect(JSON.parse(mock.mock.calls[0][1].body).changes.transactions[0]).toEqual(transaction);
+  expect(uploaded?.server_changes.transactions[0]).toMatchObject({
+    location_lat: 91, location_lng: 181, location_name: 'Internet', location_address: 'shop.example',
+  });
+  expect((await fetchSync())?.server_changes.transactions[0]).toMatchObject({
+    location_lat: 91, location_lng: 181, location_address: 'shop.example',
+  });
+});
+
 it('accepts the API first page with a null final token', () => {
   expect(() => parseSyncResponse(page)).not.toThrow();
 });

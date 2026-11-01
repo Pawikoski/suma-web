@@ -9,6 +9,29 @@ const url = process.env.SYNC_HTTP_API_URL;
 const enabled = url?.startsWith('http://127.0.0.1:') && !!process.env.SYNC_HTTP_EMAIL && !!process.env.SYNC_HTTP_PASSWORD;
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
+it.runIf(enabled)('keeps Internet and account balances when web edits an Android online purchase over real HTTP', async () => {
+  vi.stubEnv('API_URL', url!);
+  const login = await fetch(`${url}/api/auth/login/`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: process.env.SYNC_HTTP_EMAIL, password: process.env.SYNC_HTTP_PASSWORD }) });
+  expect(login.ok).toBe(true);
+  auth.accessToken = (await login.json()).access;
+  const { fetchSync, postSyncChanges } = await import('./api');
+  const initial = (await fetchSync())!;
+  const online = initial.server_changes.transactions.find(t => !t.deleted_at && t.location_lat === 91 && t.location_lng === 181)!;
+  expect(online).toBeTruthy();
+  const balance = initial.server_changes.accounts.find(a => a.id === online.from_account_id)!.balance;
+  const result = (await postSyncChanges({ transactions: [{ ...online, location_address: 'web-internet.example',
+    updated_at: new Date().toISOString() }] }, initial.sync_reset_generation))!;
+  expect(result.errors).toEqual([]);
+  const restored = (await fetchSync())!;
+  expect(restored.server_changes.transactions.find(t => t.id === online.id)).toMatchObject({
+    location_lat: 91, location_lng: 181, location_name: 'Internet', location_address: 'web-internet.example',
+    total_amount: online.total_amount,
+  });
+  expect(Number(restored.server_changes.accounts.find(a => a.id === online.from_account_id)!.balance)).toBe(Number(balance));
+  expect(restored.server_changes.transactions.filter(t => t.id === online.id)).toHaveLength(1);
+}, 90000);
+
 it.runIf(enabled)('reads the Android graph and merges concurrent writes and a lost response over real HTTP', async () => {
   vi.stubEnv('API_URL', url!);
   const login = await fetch(`${url}/api/auth/login/`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
