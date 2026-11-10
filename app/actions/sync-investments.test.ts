@@ -11,7 +11,7 @@ vi.mock('@/lib/api', () => ({
 }));
 
 import { fetchSync, postSyncChanges } from '@/lib/api';
-import { createInvestmentHoldingAction, tradeInvestmentHoldingAction } from './sync';
+import { createInvestmentHoldingAction, tradeInvestmentHoldingAction, updateInvestmentHoldingAction } from './sync';
 
 const mockedFetchSync = vi.mocked(fetchSync);
 const mockedPostSyncChanges = vi.mocked(postSyncChanges);
@@ -80,6 +80,36 @@ describe('investment server actions', () => {
     }));
   });
 
+  function withHolding(extra = {}) {
+    mockedFetchSync.mockResolvedValue(parseSyncResponse({
+      request_id: 'identity', new_sync_token: '1', applied: {}, conflicts: [], errors: [],
+      server_changes: { accounts: [investmentAccount()], investment_holdings: [{ ...holding(), ...extra }],
+        investment_transactions: [], categories: [], transactions: [], transaction_splits: [], category_budgets: [], overall_budgets: [] },
+    }));
+  }
+  const identity = { listing_id: 'bc91f0b6-47c4-47d3-baa8-31a9039c7036', instrument_id: 'ba1fac41-89c3-47a2-a09f-c796566d050a', mic: 'XNAS', quote_currency: 'USD' };
+
+  it('preserves the listing through edit and keeps quote currency separate from cost', async () => {
+    withHolding(identity);
+    const result = await updateInvestmentHoldingAction({ id: 'holding-aapl', accountId: 'acc-invest', symbol: 'AAPL', name: 'Apple', investmentType: 'STOCK', quantity: 2, unitPrice: 100, currency: 'PLN', notes: 'Changed' });
+    expect(result.ok).toBe(true);
+    expect(mockedPostSyncChanges).toHaveBeenCalledWith(expect.objectContaining({ investment_holdings: [expect.objectContaining({ ...identity, purchase_currency: 'PLN' })] }), 0);
+  });
+
+  it('clears old listing metadata after a manual symbol change', async () => {
+    withHolding(identity);
+    const result = await updateInvestmentHoldingAction({ id: 'holding-aapl', accountId: 'acc-invest', symbol: 'MSFT', name: 'Microsoft', investmentType: 'STOCK', quantity: 2, unitPrice: 100, currency: 'PLN' });
+    expect(result.ok).toBe(true);
+    expect(mockedPostSyncChanges).toHaveBeenCalledWith(expect.objectContaining({ investment_holdings: [expect.objectContaining({ listing_id: null, instrument_id: null, mic: null, quote_currency: null })] }), 0);
+  });
+
+  it('does not merge a cryptocurrency into an equity with the same symbol', async () => {
+    withHolding({ symbol: 'SUI' });
+    const result = await createInvestmentHoldingAction({ accountId: 'acc-invest', symbol: 'SUI', name: 'Sui', investmentType: 'CRYPTO', quantity: 3, unitPrice: 10, currency: 'PLN' });
+    expect(result.ok).toBe(true);
+    expect(mockedPostSyncChanges).toHaveBeenCalledWith(expect.objectContaining({ investment_holdings: [expect.objectContaining({ investment_type: 'CRYPTO', quantity: 3 })] }), 0);
+  });
+
   it('opens a holding without spending free cash', async () => {
     mockedFetchSync.mockResolvedValue(parseSyncResponse({
       request_id: 'req-1',
@@ -113,9 +143,35 @@ describe('investment server actions', () => {
     expect(result.ok).toBe(true);
     expect(mockedPostSyncChanges).toHaveBeenCalledWith(expect.not.objectContaining({ accounts: expect.anything() }), 0);
     expect(mockedPostSyncChanges).toHaveBeenCalledWith(expect.objectContaining({
-      investment_holdings: [expect.objectContaining({ symbol: 'AAPL', quantity: 2, unit_price: '100.00', notes: '' })],
-      investment_transactions: [expect.objectContaining({ type: 'BUY', quantity: 2, unit_price: '100.00', notes: '' })],
+      investment_holdings: [expect.objectContaining({ symbol: 'AAPL', quantity: 2, unit_price: '100.00000000', notes: '' })],
+      investment_transactions: [expect.objectContaining({ type: 'OPENING_BALANCE', quantity: 2, unit_price: '100.00000000', notes: '' })],
     }), 0);
+  });
+
+  it('preserves unknown cost and provenance after a sale, settling cash in the account currency', async () => {
+    const provenance = { import_operation_id: 'bc91f0b6-47c4-47d3-baa8-31a9039c7036', source_fingerprint: 'a'.repeat(64), snapshot_as_of: '2026-11-09' };
+    withHolding({ ...provenance, cost_basis_known: false, unit_price: '0', currency: 'EUR', purchase_currency: 'EUR' });
+    expect((await tradeInvestmentHoldingAction({ holdingId: 'holding-aapl', type: 'SELL', quantity: 1, unitPrice: 150 })).ok).toBe(true);
+    expect(mockedPostSyncChanges).toHaveBeenCalledWith(expect.objectContaining({
+      accounts: [expect.objectContaining({ balance: '650.00' })],
+      investment_holdings: [expect.objectContaining({ ...provenance, quantity: 1, cost_basis_known: false, original_cost_total: null, unit_price: '0.00000000' })],
+      investment_transactions: [expect.objectContaining({ type: 'SELL', currency: 'PLN', unit_price: '150.00000000' })],
+    }), 0);
+  });
+
+  it('rejects merging costs from different currencies before sending any changes', async () => {
+    withHolding({ purchase_currency: 'EUR' });
+    const result = await tradeInvestmentHoldingAction({ holdingId: 'holding-aapl', type: 'BUY', quantity: 1, unitPrice: 150 });
+    expect(result.ok).toBe(false);
+    expect(mockedPostSyncChanges).not.toHaveBeenCalled();
+  });
+
+  it('keeps exact original cost on a note-only edit and allows an unknown-cost position', async () => {
+    withHolding({ original_cost_total: '200.000000000000000001', original_cost_currency: 'PLN' });
+    await updateInvestmentHoldingAction({ id: 'holding-aapl', accountId: 'acc-invest', symbol: 'AAPL', name: 'Apple', investmentType: 'STOCK', quantity: 2, unitPrice: 100, currency: 'PLN', notes: 'Note' });
+    expect(mockedPostSyncChanges).toHaveBeenLastCalledWith(expect.objectContaining({ investment_holdings: [expect.objectContaining({ original_cost_total: '200.000000000000000001' })] }), 0);
+    await updateInvestmentHoldingAction({ id: 'holding-aapl', accountId: 'acc-invest', symbol: 'AAPL', name: 'Apple', investmentType: 'STOCK', quantity: 2, unitPrice: 0, costBasisKnown: false, currency: 'PLN' });
+    expect(mockedPostSyncChanges).toHaveBeenLastCalledWith(expect.objectContaining({ investment_holdings: [expect.objectContaining({ cost_basis_known: false, original_cost_total: null })] }), 0);
   });
 
   it('rejects buy trades when free cash is too low', async () => {

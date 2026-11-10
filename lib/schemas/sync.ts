@@ -3,10 +3,10 @@ import { z } from 'zod';
 const nullableString = z.string().nullable();
 const optionalNullableString = z.string().nullable().optional();
 const decimalLike = z.union([z.string(), z.number()]).transform(String);
-const positiveDecimalLike = decimalLike.refine(value => {
+const nonnegativeDecimalLike = decimalLike.refine(value => {
   const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0;
-}, 'Wartość musi być większa od zera.');
+  return Number.isFinite(parsed) && value.trim() !== '' && parsed >= 0;
+}, 'Wartość musi być nieujemną liczbą.');
 const syncBaseFields = {
   id: z.string(),
   updated_at: z.string(),
@@ -190,29 +190,52 @@ export const syncOverallBudgetOverrideSchema = z.object({
   budget_amount: decimalLike,
 });
 
+const investmentCostFields = {
+  cost_basis_known: z.boolean().optional().default(true),
+  original_cost_total: nonnegativeDecimalLike.nullable().optional(),
+  original_cost_currency: z.string().min(1).max(12).nullable().optional(),
+  import_operation_id: z.string().uuid().nullable().optional(),
+  source_fingerprint: z.string().max(64).nullable().optional(),
+};
+function validInvestmentCost(value: { cost_basis_known: boolean; original_cost_total?: string | null; original_cost_currency?: string | null; unit_price: string }) {
+  if (!value.cost_basis_known) return value.original_cost_total == null && Number(value.unit_price) === 0;
+  return value.original_cost_total != null ? Boolean(value.original_cost_currency) : Number(value.unit_price) > 0;
+}
+
 export const syncInvestmentHoldingSchema = z.object({
+  ...investmentCostFields,
+  snapshot_as_of: z.iso.date().nullable().optional(),
+  listing_id: z.string().uuid().nullable().optional(),
+  instrument_id: z.string().uuid().nullable().optional(),
+  isin: z.string().max(12).nullable().optional(),
+  mic: z.string().max(4).nullable().optional(),
+  quote_currency: z.string().max(12).nullable().optional(),
+  crypto_id: z.string().max(255).nullable().optional(),
   ...syncBaseFields,
   account_id: optionalNullableString.default(null),
   symbol: z.string(),
   name: z.string(),
   investment_type: z.enum(['STOCK', 'ETF', 'CRYPTO', 'PRECIOUS_METAL']),
   quantity: z.number().nonnegative(),
-  unit_price: positiveDecimalLike,
+  unit_price: nonnegativeDecimalLike,
   currency: z.string(),
   purchase_currency: z.string(),
   notes: z.string().optional().default(''),
-});
+}).refine(validInvestmentCost, 'Niespójny koszt pozycji.');
 
 export const syncInvestmentTransactionSchema = z.object({
+  ...investmentCostFields,
   ...syncBaseFields,
   holding_id: optionalNullableString.default(null),
-  type: z.enum(['BUY', 'SELL']),
-  quantity: z.number().positive(),
-  unit_price: positiveDecimalLike,
+  type: z.enum(['BUY', 'SELL', 'OPENING_BALANCE']),
+  quantity: z.number().nonnegative(),
+  unit_price: nonnegativeDecimalLike,
   currency: z.string(),
   date: z.string(),
   notes: z.string().optional().default(''),
-});
+}).refine(value => validInvestmentCost(value) && (value.type === 'OPENING_BALANCE'
+  ? Boolean(value.import_operation_id && value.source_fingerprint) && (!value.cost_basis_known || value.original_cost_total != null)
+  : value.cost_basis_known && value.quantity > 0 && Number(value.unit_price) > 0), 'Niespójna operacja inwestycyjna.');
 
 export const syncAccountInterestSchema = z.object({
   ...syncBaseFields,

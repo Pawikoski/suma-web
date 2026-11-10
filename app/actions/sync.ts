@@ -1,5 +1,7 @@
 'use server';
 
+import { createHash } from 'node:crypto';
+import { costAfterTrade, holdingCostCurrency, investmentTotal, investmentUnitPrice } from '@/lib/investment-cost';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { fetchSync, postSyncChanges } from '@/lib/api';
@@ -131,12 +133,19 @@ const categoryUpdateInputSchema = categoryInputSchema.extend({
 });
 
 const investmentHoldingInputSchema = z.object({
+  listingId: z.string().uuid().nullable().optional(),
+  instrumentId: z.string().uuid().nullable().optional(),
+  isin: z.string().max(12).nullable().optional(),
+  mic: z.string().max(4).nullable().optional(),
+  quoteCurrency: z.string().max(12).nullable().optional(),
+  cryptoId: z.string().max(255).nullable().optional(),
   accountId: z.string().min(1),
-  symbol: z.string().trim().min(1, 'Podaj symbol.').max(32).transform(value => value.toUpperCase()),
+  symbol: z.string().trim().min(1, 'Podaj symbol.').max(64).transform(value => value.toUpperCase()),
   name: z.string().trim().min(1, 'Podaj nazwę.').max(160),
   investmentType: z.enum(['STOCK', 'ETF', 'CRYPTO', 'PRECIOUS_METAL']),
   quantity: z.coerce.number().positive('Podaj ilość większą od zera.'),
-  unitPrice: z.coerce.number().positive('Podaj cenę większą od zera.'),
+  unitPrice: z.coerce.number().nonnegative('Koszt nie może być ujemny.'),
+  costBasisKnown: z.boolean().optional().default(true),
   currency: z.string().trim().min(3).max(12).transform(value => value.toUpperCase()),
   notes: z.string().trim().max(500).optional().default(''),
 });
@@ -667,6 +676,12 @@ function investmentHoldingPayload(
   quantity = data.quantity,
   unitPrice = data.unitPrice
 ) {
+  const sameIdentity = existing?.symbol.toUpperCase() === data.symbol.toUpperCase() && existing?.investment_type === data.investmentType;
+  const confirmed = data.listingId !== undefined;
+  const preserveCost = sameIdentity && existing && quantity === existing.quantity &&
+    unitPrice === Number(existing.unit_price) && data.currency === holdingCostCurrency(existing) &&
+    data.costBasisKnown === (existing.cost_basis_known !== false);
+  const total = data.costBasisKnown ? investmentTotal(quantity, unitPrice) : null;
   return {
     id: existing?.id ?? crypto.randomUUID(),
     account_id: data.accountId,
@@ -674,9 +689,22 @@ function investmentHoldingPayload(
     name: data.name,
     investment_type: data.investmentType,
     quantity,
-    unit_price: money(unitPrice),
+    unit_price: data.costBasisKnown ? investmentUnitPrice(unitPrice) : '0.00000000',
+    cost_basis_known: data.costBasisKnown,
+    original_cost_total: preserveCost ? existing.original_cost_total ?? total : total,
+    original_cost_currency: data.costBasisKnown ? data.currency : null,
+    import_operation_id: existing?.import_operation_id,
+    source_fingerprint: existing?.source_fingerprint,
+    snapshot_as_of: existing?.snapshot_as_of,
     currency: data.currency,
     purchase_currency: data.currency,
+    listing_id: confirmed ? data.listingId ?? null : sameIdentity ? existing?.listing_id : null,
+    instrument_id: confirmed ? data.instrumentId ?? null : sameIdentity ? existing?.instrument_id : null,
+    isin: confirmed ? data.isin ?? null : sameIdentity ? existing?.isin : null,
+    mic: confirmed ? data.mic ?? null : sameIdentity ? existing?.mic : null,
+    quote_currency: confirmed ? data.quoteCurrency ?? null : sameIdentity ? existing?.quote_currency : null,
+    crypto_id: confirmed ? data.cryptoId ?? null : sameIdentity ? existing?.crypto_id : null,
+
     notes: data.notes ?? '',
     updated_at: updatedAt,
     deleted_at: null,
@@ -695,6 +723,19 @@ function cloneInvestmentHoldingForDeletion(holding: SyncInvestmentHolding, updat
     unit_price: holding.unit_price,
     currency: holding.currency,
     purchase_currency: holding.purchase_currency,
+    cost_basis_known: holding.cost_basis_known,
+    original_cost_total: holding.original_cost_total,
+    original_cost_currency: holding.original_cost_currency,
+    import_operation_id: holding.import_operation_id,
+    source_fingerprint: holding.source_fingerprint,
+    snapshot_as_of: holding.snapshot_as_of,
+    listing_id: holding.listing_id,
+    instrument_id: holding.instrument_id,
+    isin: holding.isin,
+    mic: holding.mic,
+    quote_currency: holding.quote_currency,
+    crypto_id: holding.crypto_id,
+
     notes: holding.notes ?? '',
     updated_at: updatedAt,
     deleted_at: updatedAt,
@@ -711,6 +752,11 @@ function cloneInvestmentTransactionForDeletion(transaction: SyncInvestmentTransa
     unit_price: transaction.unit_price,
     currency: transaction.currency,
     date: transaction.date,
+    cost_basis_known: transaction.cost_basis_known,
+    original_cost_total: transaction.original_cost_total,
+    original_cost_currency: transaction.original_cost_currency,
+    import_operation_id: transaction.import_operation_id,
+    source_fingerprint: transaction.source_fingerprint,
     notes: transaction.notes ?? '',
     updated_at: updatedAt,
     deleted_at: updatedAt,
@@ -1463,20 +1509,22 @@ async function executeCreateInvestmentHoldingAction(input: unknown): Promise<Act
 
   const normalizedSymbol = parsed.data.symbol.toLocaleUpperCase('pl-PL');
   const existing = (changes.investment_holdings ?? []).find(
-    holding => !holding.deleted_at && holding.account_id === account.id && holding.symbol.toLocaleUpperCase('pl-PL') === normalizedSymbol
+    holding => !holding.deleted_at && holding.account_id === account.id && holding.investment_type === parsed.data.investmentType && holding.symbol.toLocaleUpperCase('pl-PL') === normalizedSymbol
   );
   const updatedAt = nowIso();
-  const cost = parsed.data.quantity * parsed.data.unitPrice;
+  const operationId = crypto.randomUUID();
   const transactionId = crypto.randomUUID();
-  const holding = existing
-    ? investmentHoldingPayload(
-        parsed.data,
-        existing,
-        updatedAt,
-        existing.quantity + parsed.data.quantity,
-        ((existing.quantity * parseFloat(existing.unit_price)) + cost) / (existing.quantity + parsed.data.quantity)
-      )
-    : investmentHoldingPayload(parsed.data, undefined, updatedAt);
+  const holding = investmentHoldingPayload(parsed.data, existing, updatedAt);
+  if (existing) {
+    try {
+      Object.assign(holding, costAfterTrade(existing, 'BUY', parsed.data.quantity, parsed.data.unitPrice, parsed.data.currency));
+      if (!parsed.data.costBasisKnown) Object.assign(holding, { cost_basis_known: false, original_cost_total: null, original_cost_currency: null, unit_price: '0.00000000' });
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : 'Nie można połączyć kosztów pozycji.' };
+    }
+  }
+  const fingerprint = createHash('sha256').update(JSON.stringify({ source: 'manual', operationId, holding })).digest('hex');
+  Object.assign(holding, { import_operation_id: operationId, source_fingerprint: fingerprint, snapshot_as_of: updatedAt.slice(0, 10) });
 
   const sync = await postSyncChanges({
     investment_holdings: [holding],
@@ -1484,10 +1532,15 @@ async function executeCreateInvestmentHoldingAction(input: unknown): Promise<Act
       {
         id: transactionId,
         holding_id: holding.id,
-        type: 'BUY',
-        quantity: parsed.data.quantity,
-        unit_price: money(parsed.data.unitPrice),
-        currency: parsed.data.currency,
+        type: 'OPENING_BALANCE',
+        quantity: holding.quantity,
+        unit_price: holding.unit_price,
+        cost_basis_known: holding.cost_basis_known,
+        original_cost_total: holding.original_cost_total,
+        original_cost_currency: holding.original_cost_currency,
+        import_operation_id: operationId,
+        source_fingerprint: fingerprint,
+        currency: holding.purchase_currency,
         date: updatedAt,
         notes: parsed.data.notes ?? '',
         updated_at: updatedAt,
@@ -1519,7 +1572,7 @@ async function executeUpdateInvestmentHoldingAction(input: unknown): Promise<Act
 
   const normalizedSymbol = parsed.data.symbol.toLocaleUpperCase('pl-PL');
   const duplicate = (changes.investment_holdings ?? []).some(
-    holding => holding.id !== existing.id && !holding.deleted_at && holding.account_id === account.id && holding.symbol.toLocaleUpperCase('pl-PL') === normalizedSymbol
+    holding => holding.id !== existing.id && !holding.deleted_at && holding.account_id === account.id && holding.investment_type === parsed.data.investmentType && holding.symbol.toLocaleUpperCase('pl-PL') === normalizedSymbol
   );
   if (duplicate) return { ok: false, message: 'Ta pozycja już istnieje na wybranym koncie.' };
 
@@ -1559,13 +1612,12 @@ async function executeTradeInvestmentHoldingAction(input: unknown): Promise<Acti
   if (parsed.data.type === 'BUY' && value > accountBalance + 0.000001) {
     return { ok: false, message: 'Brak wystarczających wolnych środków na tym koncie.' };
   }
-  const currentPrice = parseFloat(holding.unit_price);
-  const newQuantity = parsed.data.type === 'BUY'
-    ? holding.quantity + parsed.data.quantity
-    : holding.quantity - parsed.data.quantity;
-  const newUnitPrice = parsed.data.type === 'BUY' && newQuantity > 0
-    ? ((holding.quantity * currentPrice) + value) / newQuantity
-    : currentPrice;
+  let nextCost;
+  try {
+    nextCost = costAfterTrade(holding, parsed.data.type, parsed.data.quantity, parsed.data.unitPrice, account.currency);
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Nie można obliczyć kosztu pozycji.' };
+  }
   const balanceDelta = parsed.data.type === 'BUY' ? -value : value;
 
   const sync = await postSyncChanges({
@@ -1573,8 +1625,7 @@ async function executeTradeInvestmentHoldingAction(input: unknown): Promise<Acti
     investment_holdings: [
       {
         ...cloneInvestmentHoldingForDeletion(holding, updatedAt),
-        quantity: newQuantity,
-        unit_price: money(newUnitPrice),
+        ...nextCost,
         deleted_at: null,
       },
     ],
@@ -1584,8 +1635,8 @@ async function executeTradeInvestmentHoldingAction(input: unknown): Promise<Acti
         holding_id: holding.id,
         type: parsed.data.type,
         quantity: parsed.data.quantity,
-        unit_price: money(parsed.data.unitPrice),
-        currency: holding.currency,
+        unit_price: investmentUnitPrice(parsed.data.unitPrice),
+        currency: account.currency,
         date: updatedAt,
         notes: parsed.data.notes ?? '',
         updated_at: updatedAt,

@@ -26,6 +26,8 @@ vi.mock('@/lib/useActiveMonthData', () => ({
 vi.mock('@/app/actions/prices', () => ({
   fetchHoldingQuotesAction: vi.fn(),
   searchInstrumentsAction: vi.fn(),
+  discoverInstrumentsAction: vi.fn(),
+  fetchListingQuotesAction: vi.fn().mockResolvedValue({ items: [], status: 'cached' }),
 }));
 
 vi.mock('@/lib/AppDataContext', () => ({
@@ -33,7 +35,7 @@ vi.mock('@/lib/AppDataContext', () => ({
 }));
 
 import { useActiveMonthData } from '@/lib/useActiveMonthData';
-import { fetchHoldingQuotesAction, searchInstrumentsAction } from '@/app/actions/prices';
+import { fetchHoldingQuotesAction, searchInstrumentsAction, discoverInstrumentsAction } from '@/app/actions/prices';
 
 const mockedUseActiveMonthData = vi.mocked(useActiveMonthData);
 const mockedFetchQuotes = vi.mocked(fetchHoldingQuotesAction);
@@ -145,21 +147,31 @@ describe('InvestmentsScreen', () => {
     });
   });
 
-  it('labels positions without a quote as valued at cost', async () => {
+  it('shows a closing session separately from download time', async () => {
+    mockedFetchQuotes.mockResolvedValue({ 'market:AAPL': { price: 75, currency: 'USD', source: 'marketstack',
+      as_of: '2026-11-09T00:00:00Z', fetched_at: '2026-11-10T18:58:00Z', price_kind: 'close', freshness: 'eod' } });
+    render(<InvestmentsScreen />);
+    expect(await screen.findByText(/Zamknięcie · 9 lis.*Marketstack/)).toBeVisible();
+    expect(screen.queryByText(/Pobrano/)).not.toBeInTheDocument();
+  });
+
+  it('marks missing quotes without substituting purchase cost', async () => {
     render(<InvestmentsScreen />);
 
-    expect(await screen.findByText(/1 poz\. wycenione po koszcie/)).toBeVisible();
-    expect(screen.getByText(/wg kosztu/)).toBeVisible();
+    expect(await screen.findByText('Znana część portfela')).toBeVisible();
+    expect(screen.getByText(/Wynik niedostępny/)).toBeVisible();
+    expect(screen.getByText('Brak wyceny')).toBeVisible();
+    expect(screen.queryByText(/wg kosztu/)).not.toBeInTheDocument();
   });
 
   it('shows total value, invested value, and free cash separately', () => {
     render(<InvestmentsScreen />);
 
-    expect(screen.getByText('Wartość łączna')).toBeVisible();
+    expect(screen.getByText('Znana część portfela')).toBeVisible();
     expect(screen.getByText('Pozycje inwestycyjne')).toBeVisible();
     expect(screen.getByText('Wolne środki')).toBeVisible();
-    expect(screen.getByText('300,00 zł')).toBeVisible();
-    expect(screen.getAllByText('200,00 zł').length).toBeGreaterThan(0);
+    expect(screen.queryByText('300,00 zł')).not.toBeInTheDocument();
+    expect(screen.queryByText('200,00 zł')).not.toBeInTheDocument();
     expect(screen.getAllByText('100,00 zł').length).toBeGreaterThan(0);
   });
 
@@ -170,6 +182,8 @@ describe('InvestmentsScreen', () => {
     await user.click(screen.getByRole('button', { name: 'Kup' }));
     await user.clear(screen.getByLabelText('Ilość operacji'));
     await user.type(screen.getByLabelText('Ilość operacji'), '2');
+    expect(screen.getByLabelText('Cena operacji')).toHaveValue(null);
+    await user.type(screen.getByLabelText('Cena operacji'), '100');
 
     expect(screen.getByText('Brak wystarczających wolnych środków na tym koncie.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Zapisz kupno' })).toBeDisabled();
@@ -195,14 +209,16 @@ describe('InvestmentsScreen', () => {
     render(<InvestmentsScreen />);
 
     await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
-    await user.type(screen.getByLabelText('Symbol'), 'iwda');
+    await user.type(screen.getByLabelText('Szukaj aktywów'), 'iwda');
     await user.click(await screen.findByRole('option', { name: /iShares Core MSCI World/ }));
 
-    expect(screen.getByLabelText('Symbol')).toHaveValue('IWDA.L');
+    expect(screen.getByText('IWDA.L · London · USD')).toBeVisible();
     expect(screen.getByLabelText('Typ inwestycji')).toHaveValue('ETF');
-    // 150 USD x 4 = 600 zł per unit
-    await vi.waitFor(() => expect(screen.getByLabelText('Cena jednostki')).toHaveValue(600));
-    expect(mockedSearch).toHaveBeenCalledWith({ query: 'IWDA', investmentType: 'STOCK' });
+    // A current quote must not become a historical purchase cost.
+    expect(screen.getByLabelText('Cena jednostki')).toHaveValue(null);
+    await user.type(screen.getByLabelText('Cena jednostki'), '481.50');
+    expect(screen.getByLabelText('Cena jednostki')).toHaveValue(481.5);
+    expect(mockedSearch).toHaveBeenCalledWith({ query: 'iwda', investmentType: 'STOCK' });
   });
 
   it('links the empty no-account state back to accounts', () => {
@@ -211,5 +227,57 @@ describe('InvestmentsScreen', () => {
 
     expect(screen.getByRole('heading', { name: 'Brak kont inwestycyjnych' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Przejdź do kont' })).toBeVisible();
+  });
+
+  it('retries a failed search and can replace a selected instrument with a new query', async () => {
+    const user = userEvent.setup();
+    mockPortfolioData({ investmentHoldings: [] });
+    mockedSearch.mockRejectedValueOnce(new Error('Offline')).mockResolvedValue([
+      { symbol: 'VWCE.DE', name: 'Vanguard All-World', exchange: 'Xetra', currency: 'EUR', type: 'ETF' },
+    ]);
+    render(<InvestmentsScreen />);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.type(screen.getByLabelText('Szukaj aktywów'), 'VWCE');
+    await user.click(await screen.findByRole('button', { name: 'Spróbuj ponownie' }));
+    await user.click(await screen.findByRole('option', { name: /Vanguard All-World/ }));
+    await user.click(screen.getByRole('button', { name: 'Zmień instrument' }));
+    await user.type(screen.getByLabelText('Szukaj aktywów'), 'SXR8');
+    await screen.findByRole('option', { name: /Vanguard All-World/ });
+    expect(mockedSearch).toHaveBeenLastCalledWith({ query: 'SXR8', investmentType: 'ETF' });
+    expect(screen.getByLabelText('Cena jednostki')).toHaveValue(null);
+  });
+
+  it('groups confirmed identities and shows another exchange only on request', async () => {
+    const user = userEvent.setup();
+    mockPortfolioData({ investmentHoldings: [] });
+    mockedSearch.mockResolvedValue([
+      { instrumentId: 'same-share-class', symbol: 'VWCE.DE', name: 'Vanguard All-World', exchange: 'Xetra', currency: 'EUR', type: 'ETF' },
+      { instrumentId: 'same-share-class', symbol: 'VWCE.AS', name: 'Vanguard All-World', exchange: 'Amsterdam', currency: 'EUR', type: 'ETF' },
+    ]);
+    render(<InvestmentsScreen />);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.type(screen.getByLabelText('Szukaj aktywów'), 'VWCE');
+    await screen.findByRole('option', { name: /Xetra/ });
+    expect(screen.getAllByText('Vanguard All-World')).toHaveLength(1);
+    expect(screen.getByRole('option', { name: /Amsterdam/ })).not.toBeVisible();
+    await user.click(screen.getByText('Inne giełdy (1)'));
+    await user.click(screen.getByRole('option', { name: /Amsterdam/ }));
+    expect(screen.getByText('VWCE.AS · Amsterdam · EUR')).toBeVisible();
+  });
+
+  it('contacts external search only on request and preserves results if it fails', async () => {
+    const user = userEvent.setup();
+    mockPortfolioData({ investmentHoldings: [] });
+    mockedSearch.mockResolvedValue([{ symbol: 'VWCE.DE', name: 'Vanguard All-World', exchange: 'Xetra', currency: 'EUR', type: 'ETF' }]);
+    vi.mocked(discoverInstrumentsAction).mockRejectedValueOnce(new Error('Provider unavailable'));
+    render(<InvestmentsScreen />);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.type(screen.getByLabelText('Szukaj aktywów'), 'VWCE');
+    await screen.findByRole('option', { name: /Vanguard All-World/ });
+    expect(discoverInstrumentsAction).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Szukaj poza katalogiem' }));
+    expect(await screen.findByText(/Nie udało się poszerzyć/)).toBeVisible();
+    await user.click(screen.getByRole('option', { name: /Vanguard All-World/ }));
+    expect(screen.getByText('VWCE.DE · Xetra · EUR')).toBeVisible();
   });
 });

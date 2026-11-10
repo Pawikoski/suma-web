@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ArrowDownCircle, ArrowUpCircle, BriefcaseBusiness, Coins, LineChart, Pencil, Plus, Save, ShoppingCart, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -10,11 +10,10 @@ import {
   tradeInvestmentHoldingAction,
   updateInvestmentHoldingAction,
 } from '@/app/actions/sync';
-import { fetchHoldingQuotesAction, searchInstrumentsAction, type HoldingQuotes } from '@/app/actions/prices';
+import { fetchHoldingQuotesAction, searchInstrumentsAction, fetchListingQuotesAction, discoverInstrumentsAction, type HoldingQuotes } from '@/app/actions/prices';
 import type { InstrumentSuggestion } from '@/lib/api';
 import { useAppData } from '@/lib/AppDataContext';
-import { convertToBase, type FxRates } from '@/lib/fx';
-import { holdingMarketValue } from '@/lib/investment-valuation';
+import { convertInvestmentValue, holdingMarketValue, portfolioValuation, quoteKey, quoteKindFor, settledPurchaseValue } from '@/lib/investment-valuation';
 import { T } from '@/lib/tokens';
 import { Account, InvestmentHolding, InvestmentType } from '@/lib/data';
 import { fallbackCurrency } from '@/lib/utils';
@@ -31,6 +30,59 @@ const TYPE_META: Record<InvestmentType, { label: string; color: string; bg: stri
 
 function formatQuantity(value: number) {
   return value.toLocaleString('pl-PL', { maximumFractionDigits: 8 });
+}
+
+function QuoteDetails({ quote }: { quote: HoldingQuotes[string] }) {
+  const timestamp = quote.as_of ?? quote.fetched_at;
+  const date = timestamp ? new Date(timestamp) : null;
+  const stale = quote.freshness === 'stale';
+  const isClose = Boolean(quote.as_of && quote.price_kind === 'close');
+  const label = stale ? 'Starsza cena' : isClose ? 'Zamknięcie' : quote.as_of ? 'Notowanie' : 'Pobrano';
+  const formatted = date && Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat('pl-PL', { day: 'numeric', month: 'short', timeZone: 'UTC', ...(!isClose ? { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' as const } : {}) }).format(date)
+    : null;
+  const source = quote.source === 'marketstack' ? 'Marketstack' : quote.source === 'coingecko' ? 'CoinGecko' : quote.source === 'yahoo' ? 'Yahoo Finance' : null;
+  return <div style={{ color: T.muted, fontSize: 12, lineHeight: 1.45 }}>
+    {[formatted ? `${label} · ${formatted}` : null, source, !quote.as_of ? 'Data notowania nieznana' : null].filter(Boolean).join(' · ')}
+  </div>;
+}
+
+function InstrumentResults({ suggestions, onChoose }: { suggestions: InstrumentSuggestion[]; onChoose: (item: InstrumentSuggestion) => void }) {
+  const groups = new Map<string, InstrumentSuggestion[]>();
+  for (const item of suggestions) {
+    // Only a server-confirmed identity groups listings; a shared name is insufficient.
+    const key = item.instrumentId ?? item.listingId ?? `${item.type}:${item.symbol}:${item.exchange}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  const listing = (item: InstrumentSuggestion) => (
+    <button key={item.listingId ?? `${item.symbol}:${item.exchange}`} type="button" role="option" aria-selected={false}
+      aria-label={`${item.name}, ${item.symbol}, ${item.exchange}, ${item.currency}`}
+      onClick={() => onChoose(item)}
+      style={{ display: 'flex', flexWrap: 'wrap', width: '100%', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+        padding: '14px 0', color: T.dark, background: 'transparent', border: 0, textAlign: 'left', cursor: 'pointer' }}>
+      <span><strong>{item.symbol}</strong><small style={{ display: 'block', color: T.muted, marginTop: 4 }}>
+        {[item.exchange, item.currency].filter(Boolean).join(' · ')}
+      </small></span>
+      <span style={{ textAlign: 'right', marginLeft: 'auto', fontWeight: 750 }}>
+        {item.quote ? <>{Number(item.quote.price).toLocaleString('pl-PL', { maximumFractionDigits: 4 })} {item.quote.currency}
+          <small style={{ display: 'block', color: T.muted, fontWeight: 500, marginTop: 4 }}>
+            {item.quote.freshness === 'stale' ? 'Starsza cena' : 'Zamknięcie'} · {item.quote.as_of?.slice(0, 10)}
+          </small></> : <small style={{ color: T.muted }}>Brak ceny</small>}
+      </span>
+    </button>
+  );
+  return <div style={{ display: 'grid', gap: 10 }}>
+    {[...groups].map(([id, items]) => <section key={id} aria-label={items[0].name}
+      style={{ border: `1px solid ${T.border}`, borderRadius: 14, padding: '14px 16px' }}>
+      <strong style={{ display: 'block', color: T.dark, lineHeight: 1.45 }}>{items[0].name}</strong>
+      {items[0].isin && <small style={{ color: T.muted }}>{items[0].isin}</small>}
+      <div role="listbox" aria-label={`Notowania ${items[0].name}`}>{listing(items[0])}</div>
+      {items.length > 1 && <details>
+        <summary style={{ color: T.accent, cursor: 'pointer', padding: '8px 0' }}>Inne giełdy ({items.length - 1})</summary>
+        <div role="listbox" aria-label={`Inne notowania ${items[0].name}`}>{items.slice(1).map(listing)}</div>
+      </details>}
+    </section>)}
+  </div>;
 }
 
 export default function InvestmentsScreen({ initialAccountId = 'all' }: { initialAccountId?: string }) {
@@ -51,8 +103,7 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
   const selectedAccounts = accountId === 'all'
     ? investmentAccounts
     : investmentAccounts.filter(account => account.id === accountId);
-  // Quotes are fetched after the first paint: until they arrive (or when a symbol has none) a
-  // position is valued at cost, and the card says so.
+  // Missing quotes stay unavailable; the summary displays only the known portion.
   const quoteRequestKey = investmentHoldings
     .filter(holding => holding.accountId && investmentAccountIds.has(holding.accountId))
     .map(holding => `${holding.investmentType}:${holding.symbol}`)
@@ -70,8 +121,7 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
       .catch(() => { if (!cancelled) setQuotes({}); });
     return () => { cancelled = true; };
   }, [quoteRequestKey, baseCurrency]);
-  const marketValueOf = (holding: InvestmentHolding) => holdingMarketValue(holding, quotes, baseCurrency, fxRates);
-  const valueOf = (holding: InvestmentHolding) => marketValueOf(holding) ?? holding.value;
+  const marketValueOf = (holding: InvestmentHolding) => holdingMarketValue({ ...holding, currency: portfolioCurrency }, quotes, baseCurrency, fxRates);
   // Portfolios in different currencies are added up in the main currency; one currency stays as is.
   const portfolioCurrency = fallbackCurrency(
     selectedAccounts.length > 0 && selectedAccounts.every(account => account.currency === selectedAccounts[0].currency)
@@ -80,25 +130,14 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
     filtered[0]?.currency,
     baseCurrency,
   );
-  const toPortfolio = (amount: number, currency: string) =>
-    currency === portfolioCurrency ? amount : convertToBase(amount, currency, portfolioCurrency, fxRates) ?? amount;
-  const costValue = filtered.reduce((sum, holding) => sum + toPortfolio(holding.value, holding.currency), 0);
-  const investmentValue = filtered.reduce((sum, holding) => sum + toPortfolio(valueOf(holding), holding.currency), 0);
-  const unrealizedPnl = investmentValue - costValue;
-  const valuedAtCost = filtered.filter(holding => marketValueOf(holding) === null).length;
-  const freeCash = selectedAccounts.reduce((sum, account) => sum + toPortfolio(account.balance, account.currency), 0);
-  const totalValue = investmentValue + freeCash;
+  const valuation = portfolioValuation(filtered, selectedAccounts, quotes, portfolioCurrency, fxRates);
+  const investmentValue = valuation.knownAssets;
+  const freeCash = valuation.knownCash;
+  const totalValue = valuation.knownTotal;
+  const unrealizedPnl = valuation.unrealizedPnl;
   const transactionCount = filtered.reduce((sum, holding) => sum + holding.transactions.length, 0);
-  const accountById = useMemo(() => new Map(investmentAccounts.map(account => [account.id, account])), [investmentAccounts]);
-  const byType = useMemo(() => {
-    const result = new Map<InvestmentType, number>();
-    for (const holding of filtered) {
-      const value = holdingMarketValue(holding, quotes, baseCurrency, fxRates) ?? holding.value;
-      const inPortfolio = holding.currency === portfolioCurrency ? value : convertToBase(value, holding.currency, portfolioCurrency, fxRates) ?? value;
-      result.set(holding.investmentType, (result.get(holding.investmentType) ?? 0) + inPortfolio);
-    }
-    return Array.from(result.entries()).sort((a, b) => b[1] - a[1]);
-  }, [filtered, quotes, baseCurrency, fxRates, portfolioCurrency]);
+  const accountById = new Map(investmentAccounts.map(account => [account.id, account]));
+  const byType = valuation.allocation;
 
   if (investmentAccounts.length === 0) {
     return (
@@ -133,13 +172,13 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
 
       <div className="investments-summary-grid" style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr .8fr', gap: 14 }}>
         <Card style={{ padding: 24, background: T.card }}>
-          <div style={{ color: T.muted, fontSize: 12, fontWeight: 850, letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>Wartość łączna</div>
+          <div style={{ color: T.muted, fontSize: 12, fontWeight: 850, letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>{valuation.complete ? 'Wartość łączna' : 'Znana część portfela'}</div>
           <PrivacyAmount amount={totalValue} currency={portfolioCurrency} style={{ display: 'block', color: T.dark, fontSize: 34, fontWeight: 850 }} />
           <div style={{ color: T.muted, fontSize: 13, marginTop: 10 }}>{filtered.length} pozycji plus wolne środki</div>
           {filtered.length > 0 && (
-            <div style={{ color: T.faint, fontSize: 12, marginTop: 6 }}>
-              Wynik niezrealizowany: <PrivacyAmount amount={unrealizedPnl} currency={portfolioCurrency} style={{ color: unrealizedPnl >= 0 ? T.income : T.expense, fontWeight: 800 }} />
-              {valuedAtCost > 0 && ` · ${valuedAtCost} poz. wycenione po koszcie`}
+            <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>
+              {unrealizedPnl === null ? `Wynik niedostępny — brakuje ceny, kursu lub kosztu rozliczenia w ${portfolioCurrency}.` : <>Wynik niezrealizowany: <PrivacyAmount amount={unrealizedPnl} currency={portfolioCurrency} style={{ color: unrealizedPnl >= 0 ? T.income : T.expense, fontWeight: 800 }} /></>}
+              {!valuation.complete && <div role="status">Poza sumą: {valuation.missingPositions} pozycji i {valuation.missingCash} sald gotówki. Uzupełnij ceny lub kursy walut.</div>}
             </div>
           )}
         </Card>
@@ -182,6 +221,9 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
                 key={holding.id}
                 holding={holding}
                 marketValue={marketValueOf(holding)}
+                quote={quotes[quoteKey(quoteKindFor(holding.investmentType), holding.symbol)]}
+                displayCurrency={portfolioCurrency}
+                costValue={settledPurchaseValue(holding, portfolioCurrency)}
                 onBuy={() => setTradeHolding({ holding, type: 'BUY' })}
                 onSell={() => setTradeHolding({ holding, type: 'SELL' })}
                 onEdit={() => setEditingHolding(holding)}
@@ -195,7 +237,7 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
             <div style={{ color: T.dark, fontSize: 15, fontWeight: 850, marginBottom: 14 }}>Struktura portfela</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {byType.length === 0 && (
-                <div style={{ color: T.muted, fontSize: 13, lineHeight: 1.45 }}>Brak pozycji w wybranym koncie. Wolne środki są pokazane w podsumowaniu.</div>
+                <div style={{ color: T.muted, fontSize: 13, lineHeight: 1.45 }}>{valuation.missingPositions > 0 ? 'Struktura będzie dostępna po uzupełnieniu wycen.' : 'Brak pozycji w wybranym koncie. Wolne środki są pokazane w podsumowaniu.'}</div>
               )}
               {byType.map(([type, value]) => {
                 const meta = TYPE_META[type];
@@ -227,16 +269,16 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
                 .slice(0, 8)
                 .map(({ tx, holding }) => (
                   <div key={tx.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 10, alignItems: 'center' }}>
-                    <div style={{ width: 32, height: 32, borderRadius: 10, background: tx.type === 'BUY' ? T.incomeSoft : T.expenseSoft, display: 'grid', placeItems: 'center' }}>
-                      {tx.type === 'BUY' ? <ArrowDownCircle size={17} color={T.income} /> : <ArrowUpCircle size={17} color={T.expense} />}
+                    <div style={{ width: 32, height: 32, borderRadius: 10, background: tx.type === 'OPENING_BALANCE' ? T.bg : tx.type === 'BUY' ? T.incomeSoft : T.expenseSoft, display: 'grid', placeItems: 'center' }}>
+                      {tx.type === 'OPENING_BALANCE' ? <BriefcaseBusiness size={17} color={T.muted} /> : tx.type === 'BUY' ? <ArrowDownCircle size={17} color={T.income} /> : <ArrowUpCircle size={17} color={T.expense} />}
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <div style={{ color: T.dark, fontSize: 13, fontWeight: 800, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{holding.symbol}</div>
                       <div style={{ color: T.muted, fontSize: 11 }}>{tx.date}</div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
-                      <div style={{ color: tx.type === 'BUY' ? T.income : T.expense, fontSize: 12, fontWeight: 850 }}>{tx.type === 'BUY' ? 'Kupno' : 'Sprzedaż'}</div>
-                      <div style={{ color: T.faint, fontSize: 11 }}>{formatQuantity(tx.quantity)}</div>
+                      <div style={{ color: tx.type === 'OPENING_BALANCE' ? T.muted : tx.type === 'BUY' ? T.income : T.expense, fontSize: 12, fontWeight: 850 }}>{tx.type === 'OPENING_BALANCE' ? 'Stan portfela' : tx.type === 'BUY' ? 'Kupno' : 'Sprzedaż'}</div>
+                      <div style={{ color: T.muted, fontSize: 11 }}>{formatQuantity(tx.quantity)}</div>
                     </div>
                   </div>
                 ))}
@@ -244,15 +286,17 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
           </Card>
         </div>
       </div>
-      {isCreateOpen && <HoldingFormModal accounts={investmentAccounts} baseCurrency={baseCurrency} fxRates={fxRates} onClose={() => setIsCreateOpen(false)} />}
-      {editingHolding && <HoldingFormModal accounts={investmentAccounts} baseCurrency={baseCurrency} fxRates={fxRates} holding={editingHolding} onClose={() => setEditingHolding(null)} />}
+      {isCreateOpen && <HoldingFormModal accounts={investmentAccounts} baseCurrency={baseCurrency} onClose={() => setIsCreateOpen(false)} />}
+      {editingHolding && <HoldingFormModal accounts={investmentAccounts} baseCurrency={baseCurrency} holding={editingHolding} onClose={() => setEditingHolding(null)} />}
       {tradeHolding && <TradeModal
         holding={tradeHolding.holding}
         account={tradeHolding.holding.accountId ? accountById.get(tradeHolding.holding.accountId) ?? null : null}
         type={tradeHolding.type}
         suggestedPrice={(() => {
           const market = marketValueOf(tradeHolding.holding);
-          return market !== null && tradeHolding.holding.quantity > 0 ? market / tradeHolding.holding.quantity : undefined;
+          const accountCurrency = tradeHolding.holding.accountId ? accountById.get(tradeHolding.holding.accountId)?.currency : null;
+          const settlement = market !== null && accountCurrency ? convertInvestmentValue(market, portfolioCurrency, accountCurrency, fxRates) : null;
+          return settlement !== null && tradeHolding.holding.quantity > 0 ? settlement / tradeHolding.holding.quantity : undefined;
         })()}
         onClose={() => setTradeHolding(null)}
       />}
@@ -304,12 +348,18 @@ function EmptyHoldingsCard({ onCreate }: { onCreate: () => void }) {
 function HoldingCard({
   holding,
   marketValue,
+  displayCurrency,
+  costValue,
+  quote,
   onBuy,
   onSell,
   onEdit,
 }: {
   holding: InvestmentHolding;
   marketValue: number | null;
+  displayCurrency: string;
+  costValue: number | null;
+  quote?: HoldingQuotes[string];
   onBuy: () => void;
   onSell: () => void;
   onEdit: () => void;
@@ -317,36 +367,26 @@ function HoldingCard({
   const meta = TYPE_META[holding.investmentType];
   return (
     <Card style={{ padding: 16 }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
-        <div style={{ width: 48, height: 48, borderRadius: 14, background: meta.bg, color: meta.color, display: 'grid', placeItems: 'center', fontWeight: 900 }}>
-          {holding.symbol.slice(0, 2).toUpperCase()}
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ color: T.dark, fontSize: 15, fontWeight: 850, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{holding.symbol}</div>
-          <div style={{ color: T.muted, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{holding.name}</div>
-          <div style={{ color: T.faint, fontSize: 12, marginTop: 5 }}>{holding.accountName ?? 'Bez konta'} · {meta.label}</div>
-        </div>
-        <div style={{ textAlign: 'right', flexShrink: 0 }}>
-          <PrivacyAmount amount={marketValue ?? holding.value} currency={holding.currency} style={{ display: 'block', color: T.dark, fontSize: 16, fontWeight: 850 }} />
-          {marketValue === null ? (
-            <div style={{ color: T.faint, fontSize: 11 }}>wg kosztu · {holding.currency}</div>
-          ) : (
-            <PrivacyAmount
-              amount={marketValue - holding.value}
-              currency={holding.currency}
-              style={{ color: marketValue - holding.value >= 0 ? T.income : T.expense, fontSize: 11, fontWeight: 800 }}
-            />
-          )}
+      <div style={{ display: 'grid', gap: 10 }}>
+        <div style={{ color: T.dark, fontSize: 16, fontWeight: 750, lineHeight: 1.4 }}>{holding.name || holding.symbol}</div>
+        <div style={{ color: T.muted, fontSize: 12 }}>{holding.symbol} · {holding.accountName ?? 'Bez konta'} · {meta.label}</div>
+        {quote && <QuoteDetails quote={quote} />}
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+          {marketValue !== null
+            ? <PrivacyAmount amount={marketValue} currency={displayCurrency} style={{ color: T.dark, fontSize: 22, fontWeight: 800 }} />
+            : <span style={{ color: T.muted }}>{quote ? `Brak kursu ${quote.currency} → ${displayCurrency}` : 'Brak wyceny'}</span>}
+          {marketValue !== null && costValue !== null && <PrivacyAmount amount={marketValue - costValue} currency={displayCurrency}
+            style={{ color: marketValue - costValue >= 0 ? T.income : T.expense, fontSize: 13, fontWeight: 750 }} />}
         </div>
       </div>
       <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${T.border}`, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
         <div>
-          <div style={{ color: T.faint, fontSize: 11, fontWeight: 750 }}>Ilość</div>
+          <div style={{ color: T.muted, fontSize: 11, fontWeight: 750 }}>Ilość</div>
           <div style={{ color: T.mid, fontSize: 13, fontWeight: 850 }}>{formatQuantity(holding.quantity)}</div>
         </div>
         <div style={{ textAlign: 'right' }}>
-          <div style={{ color: T.faint, fontSize: 11, fontWeight: 750 }}>Cena</div>
-          <PrivacyAmount amount={holding.unitPrice} currency={holding.currency} style={{ color: T.mid, fontSize: 13, fontWeight: 850 }} />
+          <div style={{ color: T.muted, fontSize: 11, fontWeight: 750 }}>Koszt jednostki</div>
+          <span style={{ color: T.mid, fontSize: 13, fontWeight: 850 }}>{holding.costBasisKnown === false ? 'Koszt nieznany' : <PrivacyAmount amount={holding.unitPrice} currency={holding.originalCostCurrency || holding.purchaseCurrency || holding.currency} />}</span>
         </div>
       </div>
       <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8 }}>
@@ -381,13 +421,11 @@ function chipStyle(active: boolean): React.CSSProperties {
 function HoldingFormModal({
   accounts,
   baseCurrency,
-  fxRates,
   holding,
   onClose,
 }: {
   accounts: Account[];
   baseCurrency: string;
-  fxRates: FxRates | null;
   holding?: InvestmentHolding;
   onClose: () => void;
 }) {
@@ -397,27 +435,47 @@ function HoldingFormModal({
   const [name, setName] = useState(holding?.name ?? '');
   const [investmentType, setInvestmentType] = useState<InvestmentType>(holding?.investmentType ?? 'STOCK');
   const [quantity, setQuantity] = useState(holding ? String(holding.quantity) : '');
-  const [unitPrice, setUnitPrice] = useState(holding ? String(holding.unitPrice) : '');
-  const [currency, setCurrency] = useState(fallbackCurrency(holding?.currency, accounts.find(account => account.id === accountId)?.currency, baseCurrency));
+  const [unitPrice, setUnitPrice] = useState(holding && holding.costBasisKnown !== false ? String(holding.unitPrice) : '');
+  const [currency, setCurrency] = useState(fallbackCurrency(holding?.originalCostCurrency, holding?.purchaseCurrency, holding?.currency, accounts.find(account => account.id === accountId)?.currency, baseCurrency));
   const [notes, setNotes] = useState(holding?.notes ?? '');
   const [isPending, startTransition] = useTransition();
   const [suggestions, setSuggestions] = useState<InstrumentSuggestion[]>([]);
-  const [searchedQuery, setSearchedQuery] = useState('');
+  const [searchState, setSearchState] = useState<'idle' | 'loading' | 'failed' | 'ready'>('idle');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const [searchScope, setSearchScope] = useState<'local' | 'external'>('local');
+  const [searchPartial, setSearchPartial] = useState(false);
+  const [manualEntry, setManualEntry] = useState(Boolean(holding));
+  const [chosenInstrument, setChosenInstrument] = useState<InstrumentSuggestion | null>(null);
   const [priceNote, setPriceNote] = useState('');
   // Search runs for a new position only, after the user stopped typing; picking a suggestion
   // clears the list so the picked symbol does not search again.
   useEffect(() => {
-    if (holding) return;
-    const query = (name.trim().length >= 2 ? name : symbol).trim();
-    if (query.length < 2 || query === searchedQuery) return;
+    if (holding || manualEntry || chosenInstrument) return;
+    const query = searchQuery.trim();
     let cancelled = false;
+    if (query.length < 1) return;
     const timer = setTimeout(() => {
-      searchInstrumentsAction({ query, investmentType: investmentType === 'PRECIOUS_METAL' ? 'STOCK' : investmentType })
-        .then(result => { if (!cancelled) setSuggestions(result); })
-        .catch(() => { if (!cancelled) setSuggestions([]); });
+      const input = { query, investmentType: investmentType === 'PRECIOUS_METAL' ? 'STOCK' : investmentType };
+      const request = searchScope === 'external' ? discoverInstrumentsAction(input)
+        : searchInstrumentsAction(input).then(items => ({ items, partial: false }));
+      request.then(result => { if (!cancelled) { setSuggestions(result.items); setSearchPartial(result.partial); setSearchState('ready'); } })
+        .catch(() => { if (!cancelled) setSearchState('failed'); });
     }, 350);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [holding, name, symbol, investmentType, searchedQuery]);
+  }, [holding, searchQuery, investmentType, searchAttempt, searchScope, manualEntry, chosenInstrument]);
+
+  const quoteIds = suggestions.map(item => item.listingId).filter((id): id is string => Boolean(id)).slice(0, 8).join(',');
+  useEffect(() => {
+    if (!quoteIds) return;
+    let cancelled = false;
+    fetchListingQuotesAction(quoteIds.split(',')).then(page => {
+      if (!cancelled) setSuggestions(current => current.map(item => ({
+        ...item, quote: page.items.find(listing => listing.listing_id === item.listingId)?.quote ?? item.quote,
+      })));
+    }).catch(() => { /* Existing cached quotes remain usable. */ });
+    return () => { cancelled = true; };
+  }, [quoteIds]);
 
   const pickSuggestion = (suggestion: InstrumentSuggestion) => {
     const nextType: InvestmentType = suggestion.type === 'ETF' ? 'ETF'
@@ -427,25 +485,18 @@ function HoldingFormModal({
     setSymbol(suggestion.symbol);
     setName(suggestion.name || suggestion.symbol);
     setInvestmentType(nextType);
-    setSearchedQuery((suggestion.name || suggestion.symbol).trim());
+    setChosenInstrument(suggestion);
     setSuggestions([]);
-    setPriceNote('Pobieram aktualną cenę…');
-    fetchHoldingQuotesAction({ holdings: [{ symbol: suggestion.symbol, investmentType: nextType }], currency: baseCurrency })
-      .then(quotes => {
-        const perUnit = holdingMarketValue({ symbol: suggestion.symbol, investmentType: nextType, quantity: 1, currency }, quotes, baseCurrency, fxRates);
-        if (perUnit === null) {
-          setPriceNote('Brak aktualnej ceny dla tego symbolu — wpisz cenę ręcznie.');
-          return;
-        }
-        setUnitPrice(String(Number(perUnit.toFixed(perUnit >= 1 ? 4 : 8))));
-        setPriceNote('Cena rynkowa została podstawiona — możesz ją zmienić.');
-      })
-      .catch(() => setPriceNote('Nie udało się pobrać ceny — wpisz ją ręcznie.'));
+    setSearchState('idle');
+    setSearchPartial(false);
+    setUnitPrice('');
+    setPriceNote('Wpisz historyczny koszt jednostki w wybranej walucie. Bieżąca cena nie jest kosztem zakupu.');
   };
   const quantityValue = Number(quantity);
   const unitPriceValue = Number(unitPrice);
+  const costBasisKnown = unitPrice.trim() !== '';
   const openingValue = Number.isFinite(quantityValue) && Number.isFinite(unitPriceValue) ? quantityValue * unitPriceValue : 0;
-  const canSubmit = Boolean(accountId && symbol.trim() && name.trim() && Number.isFinite(quantityValue) && quantityValue > 0 && Number.isFinite(unitPriceValue) && unitPriceValue > 0);
+  const canSubmit = Boolean(accountId && symbol.trim() && name.trim() && Number.isFinite(quantityValue) && quantityValue > 0 && (!costBasisKnown || (Number.isFinite(unitPriceValue) && unitPriceValue >= 0)));
 
   const submit = () => {
     startTransition(async () => {
@@ -455,8 +506,15 @@ function HoldingFormModal({
         symbol,
         name,
         investmentType,
+        listingId: chosenInstrument?.listingId,
+        instrumentId: chosenInstrument?.instrumentId,
+        isin: chosenInstrument?.isin,
+        mic: chosenInstrument?.mic,
+        quoteCurrency: chosenInstrument?.currency,
+        cryptoId: chosenInstrument?.cryptoId,
         quantity: quantityValue,
         unitPrice: unitPriceValue,
+        costBasisKnown,
         currency,
         notes,
       };
@@ -497,44 +555,60 @@ function HoldingFormModal({
         <select aria-label="Konto inwestycyjne" value={accountId} onChange={event => {
           const nextAccountId = event.target.value;
           setAccountId(nextAccountId);
+          setUnitPrice('');
           setCurrency(accounts.find(account => account.id === nextAccountId)?.currency ?? currency);
         }} style={inputStyle}>
           {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
         </select>
-        <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 10 }}>
+        {!holding && !manualEntry && !chosenInstrument && (
+          <label style={{ display: 'grid', gap: 8, color: T.mid, fontSize: 13 }}>
+            Znajdź instrument
+            <input aria-label="Szukaj aktywów" placeholder="Nazwa, ticker lub ISIN" value={searchQuery}
+              autoFocus onChange={event => {
+                setSearchQuery(event.target.value); setSuggestions([]);
+                setSearchScope('local'); setSearchPartial(false);
+                setSearchState(event.target.value.trim() ? 'loading' : 'idle');
+              }} style={inputStyle} />
+          </label>
+        )}
+        {chosenInstrument && <div style={{ padding: 16, background: T.bg, borderRadius: 12 }}>
+          <strong style={{ display: 'block', color: T.dark }}>{chosenInstrument.name}</strong>
+          <div style={{ color: T.muted, fontSize: 13, marginTop: 6 }}>
+            {[chosenInstrument.symbol, chosenInstrument.exchange, chosenInstrument.currency].filter(Boolean).join(' · ')}
+          </div>
+          <button type="button" style={{ ...secondaryButtonStyle, marginTop: 12 }} onClick={() => {
+            setChosenInstrument(null); setSearchQuery(''); setSymbol(''); setName(''); setUnitPrice(''); setPriceNote(''); setSearchScope('local'); setSearchPartial(false);
+          }}>Zmień instrument</button>
+        </div>}
+        {(manualEntry || holding) && <div style={{ display: 'grid', gridTemplateColumns: 'minmax(80px, 1fr) minmax(0, 2fr)', gap: 10 }}>
           <input aria-label="Symbol" placeholder="Symbol" value={symbol} onChange={event => setSymbol(event.target.value.toUpperCase())} style={inputStyle} />
           <input aria-label="Nazwa inwestycji" placeholder="Nazwa" value={name} onChange={event => setName(event.target.value)} style={inputStyle} />
-        </div>
-        {suggestions.length > 0 && (
-          <div role="listbox" aria-label="Podpowiedzi instrumentów" style={{ border: `1px solid ${T.border}`, borderRadius: 12, overflow: 'hidden' }}>
-            {suggestions.map(suggestion => (
-              <button
-                key={`${suggestion.symbol}-${suggestion.exchange}`}
-                type="button"
-                role="option"
-                aria-selected={false}
-                onClick={() => pickSuggestion(suggestion)}
-                style={{ display: 'flex', width: '100%', justifyContent: 'space-between', gap: 12, padding: '9px 12px', background: T.card, border: 'none', borderBottom: `1px solid ${T.border}`, textAlign: 'left', cursor: 'pointer' }}
-              >
-                <span style={{ minWidth: 0 }}>
-                  <span style={{ display: 'block', color: T.dark, fontSize: 13, fontWeight: 800, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{suggestion.name || suggestion.symbol}</span>
-                  <span style={{ color: T.faint, fontSize: 11 }}>{[suggestion.exchange, suggestion.currency].filter(Boolean).join(' · ')}</span>
-                </span>
-                <span style={{ color: T.mid, fontSize: 12, fontWeight: 800 }}>{suggestion.symbol}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        </div>}
+        {searchState === 'loading' && <div role="status">{searchScope === 'external' ? 'Sprawdzam źródła zewnętrzne…' : 'Szukam w katalogu…'}</div>}
+        {searchState === 'failed' && <div role="alert">{searchScope === 'external' ? 'Nie udało się poszerzyć wyszukiwania. Dotychczasowe wyniki są nadal dostępne.' : 'Nie udało się wyszukać aktywów.'}
+          <button type="button" style={secondaryButtonStyle} onClick={() => { setSearchState('loading'); setSearchAttempt(value => value + 1); }}>Spróbuj ponownie</button>
+        </div>}
+        {searchState === 'ready' && suggestions.length === 0 && <div role="status">Brak dopasowania. Spróbuj tickera lub ISIN.</div>}
+        {suggestions.length > 0 && <InstrumentResults suggestions={suggestions} onChoose={pickSuggestion} />}
+        {searchPartial && <div role="status" style={{ color: T.muted, fontSize: 13 }}>Część źródeł jest niedostępna. Możesz wybrać znaleziony instrument lub spróbować ponownie.</div>}
+        {!holding && !chosenInstrument && !manualEntry && searchQuery.trim().length >= 2 && <button type="button"
+          disabled={searchState === 'loading'} style={secondaryButtonStyle} onClick={() => {
+            setSearchScope('external'); setSearchAttempt(value => value + 1); setSearchState('loading'); setSearchPartial(false);
+          }}>Szukaj poza katalogiem</button>}
+        {!holding && !chosenInstrument && <button type="button" style={secondaryButtonStyle} onClick={() => {
+          setManualEntry(value => !value); setSuggestions([]); setSearchState('idle'); setSearchQuery(''); setSearchScope('local'); setSearchPartial(false);
+        }}>{manualEntry ? 'Wróć do wyszukiwarki' : 'Wpisz instrument ręcznie'}</button>}
         {priceNote && <div style={{ color: T.muted, fontSize: 12 }}>{priceNote}</div>}
-        <select aria-label="Typ inwestycji" value={investmentType} onChange={event => setInvestmentType(event.target.value as InvestmentType)} style={inputStyle}>
+        <select aria-label="Typ inwestycji" value={investmentType} disabled={Boolean(chosenInstrument)} onChange={event => { setInvestmentType(event.target.value as InvestmentType); setSuggestions([]); setSearchScope('local'); setSearchPartial(false); if (searchQuery.trim() && !chosenInstrument && !manualEntry) setSearchState('loading'); }} style={inputStyle}>
           {Object.entries(TYPE_META).map(([type, meta]) => <option key={type} value={type}>{meta.label}</option>)}
         </select>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 92px', gap: 10 }}>
           <input aria-label="Ilość" type="number" min="0" step="0.00000001" placeholder="Ilość" value={quantity} onChange={event => setQuantity(event.target.value)} style={inputStyle} />
-          <input aria-label="Cena jednostki" type="number" min="0" step="any" placeholder="Cena" value={unitPrice} onChange={event => setUnitPrice(event.target.value)} style={inputStyle} />
-          <input aria-label="Waluta" value={currency} onChange={event => setCurrency(event.target.value.toUpperCase())} style={inputStyle} />
+          <input aria-label="Cena jednostki" type="number" min="0" step="any" placeholder="Koszt (opcjonalnie)" value={unitPrice} onChange={event => setUnitPrice(event.target.value)} style={inputStyle} />
+          <input aria-label="Waluta" value={currency} onChange={event => { setCurrency(event.target.value.toUpperCase()); setUnitPrice(''); }} style={inputStyle} />
         </div>
         <div style={{ padding: 12, borderRadius: 12, background: T.bg, color: T.mid, fontSize: 12, lineHeight: 1.45 }}>
+          {!costBasisKnown && <div style={{ marginBottom: 6 }}>Koszt nieznany — pokażemy wartość rynkową bez wyniku inwestycji. Możesz uzupełnić koszt później.</div>}
           {holding ? 'Edycja zmienia aktualny stan pozycji bez dopisywania nowej operacji.' : 'Koszt otwarcia zapisze pozycję i historię początkową, ale nie zmieni wolnych środków konta.'}
           {!holding && openingValue > 0 && (
             <span> Wartość początkowa: <PrivacyAmount amount={openingValue} currency={currency} style={{ fontWeight: 850 }} />.</span>
@@ -559,7 +633,7 @@ function HoldingFormModal({
 function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holding: InvestmentHolding; account: Account | null; type: 'BUY' | 'SELL'; suggestedPrice?: number; onClose: () => void }) {
   const router = useRouter();
   const [quantity, setQuantity] = useState('');
-  const [unitPrice, setUnitPrice] = useState(String(Number((suggestedPrice ?? holding.unitPrice).toFixed(8))));
+  const [unitPrice, setUnitPrice] = useState(suggestedPrice !== undefined ? String(Number(suggestedPrice.toFixed(8))) : '');
   const [notes, setNotes] = useState('');
   const [isPending, startTransition] = useTransition();
   const quantityValue = Number(quantity);
@@ -596,12 +670,12 @@ function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holdi
     <ModalShell title={title} onClose={onClose}>
       <div style={{ display: 'grid', gap: 12 }}>
         <div style={{ padding: 12, borderRadius: 12, background: T.bg, color: T.mid, fontSize: 13 }}>
-          <div>Posiadasz <strong>{formatQuantity(holding.quantity)}</strong> po średniej cenie <PrivacyAmount amount={holding.unitPrice} currency={holding.currency} style={{ fontWeight: 850 }} />.</div>
-          <div style={{ marginTop: 6 }}>Wolne środki: <PrivacyAmount amount={freeCash} currency={account?.currency ?? holding.currency} style={{ fontWeight: 850 }} />. Wartość operacji: <PrivacyAmount amount={operationValue} currency={holding.currency} style={{ fontWeight: 850 }} />.</div>
+          <div>Posiadasz <strong>{formatQuantity(holding.quantity)}</strong>. {holding.costBasisKnown === false ? 'Koszt zakupu nieznany.' : <>Średni koszt: <PrivacyAmount amount={holding.unitPrice} currency={holding.originalCostCurrency || holding.purchaseCurrency || holding.currency} style={{ fontWeight: 850 }} />.</>}</div>
+          <div style={{ marginTop: 6 }}>Wolne środki: <PrivacyAmount amount={freeCash} currency={account?.currency ?? holding.currency} style={{ fontWeight: 850 }} />. Wartość operacji: <PrivacyAmount amount={operationValue} currency={account?.currency ?? holding.currency} style={{ fontWeight: 850 }} />.</div>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
           <input aria-label="Ilość operacji" type="number" min="0" step="0.00000001" placeholder="Ilość" value={quantity} onChange={event => setQuantity(event.target.value)} style={inputStyle} />
-          <input aria-label="Cena operacji" type="number" min="0" step="any" placeholder="Cena" value={unitPrice} onChange={event => setUnitPrice(event.target.value)} style={inputStyle} />
+          <input aria-label="Cena operacji" type="number" min="0" step="any" placeholder={`Cena w ${account?.currency ?? holding.currency}`} value={unitPrice} onChange={event => setUnitPrice(event.target.value)} style={inputStyle} />
         </div>
         {!account && <div style={{ color: T.expense, fontSize: 12, fontWeight: 750 }}>Nie znaleziono aktywnego konta inwestycyjnego dla tej pozycji.</div>}
         {isInsufficientCash && <div style={{ color: T.expense, fontSize: 12, fontWeight: 750 }}>Brak wystarczających wolnych środków na tym koncie.</div>}

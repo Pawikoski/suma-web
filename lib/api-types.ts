@@ -94,6 +94,19 @@ export interface SyncRecurringTransaction {
 }
 
 export interface SyncInvestmentHolding {
+  cost_basis_known?: boolean;
+  original_cost_total?: string | null;
+  original_cost_currency?: string | null;
+  import_operation_id?: string | null;
+  source_fingerprint?: string | null;
+  snapshot_as_of?: string | null;
+
+  listing_id?: string | null;
+  instrument_id?: string | null;
+  isin?: string | null;
+  mic?: string | null;
+  quote_currency?: string | null;
+  crypto_id?: string | null;
   id: string;
   account_id: string | null;
   symbol: string;
@@ -110,9 +123,15 @@ export interface SyncInvestmentHolding {
 }
 
 export interface SyncInvestmentTransaction {
+  cost_basis_known?: boolean;
+  original_cost_total?: string | null;
+  original_cost_currency?: string | null;
+  import_operation_id?: string | null;
+  source_fingerprint?: string | null;
+
   id: string;
   holding_id: string | null;
-  type: 'BUY' | 'SELL';
+  type: 'BUY' | 'SELL' | 'OPENING_BALANCE';
   quantity: number;
   unit_price: string;
   currency: string | null;

@@ -150,9 +150,15 @@ export interface RecurringTransaction {
 }
 
 export type InvestmentType = 'STOCK' | 'ETF' | 'CRYPTO' | 'PRECIOUS_METAL';
-export type InvestmentTransactionType = 'BUY' | 'SELL';
+export type InvestmentTransactionType = 'BUY' | 'SELL' | 'OPENING_BALANCE';
 
 export interface InvestmentTransaction {
+  costBasisKnown?: boolean;
+  originalCostTotal?: string | null;
+  originalCostCurrency?: string | null;
+  importOperationId?: string | null;
+  sourceFingerprint?: string | null;
+
   id: string;
   holdingId: string | null;
   type: InvestmentTransactionType;
@@ -167,6 +173,19 @@ export interface InvestmentTransaction {
 }
 
 export interface InvestmentHolding {
+  costBasisKnown?: boolean;
+  originalCostTotal?: string | null;
+  originalCostCurrency?: string | null;
+  importOperationId?: string | null;
+  sourceFingerprint?: string | null;
+  snapshotAsOf?: string | null;
+
+  listingId?: string | null;
+  instrumentId?: string | null;
+  isin?: string | null;
+  mic?: string | null;
+  quoteCurrency?: string | null;
+  cryptoId?: string | null;
   id: string;
   accountId: string | null;
   accountName: string | null;

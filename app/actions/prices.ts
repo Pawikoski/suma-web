@@ -1,7 +1,8 @@
 'use server';
 import { z } from 'zod';
-import { fetchAssetQuotes, fetchInstrumentSuggestions, type InstrumentSuggestion } from '@/lib/api';
+import { fetchAssetQuotes, fetchInstrumentSuggestions, fetchListingQuotes, discoverInstrumentSuggestions, type InstrumentSuggestion } from '@/lib/api';
 import { quoteKey, quoteKindFor } from '@/lib/investment-valuation';
+import type { AssetQuote } from '@/lib/schemas/asset-quotes';
 
 const inputSchema = z.object({
   holdings: z.array(z.object({
@@ -11,12 +12,12 @@ const inputSchema = z.object({
   currency: z.string().trim().length(3),
 });
 
-export type HoldingQuotes = Record<string, { price: number; currency: string }>;
+export type HoldingQuotes = Record<string, Omit<AssetQuote, 'symbol'>>;
 
 /**
  * Live quotes for the given holdings, keyed by `quoteKey`. Crypto and market symbols are asked
  * for in their own namespace (SUI or OP are also stock tickers). Failures yield fewer quotes,
- * never an error: the screen then keeps valuing those positions at cost.
+ * never a fabricated price: the screen marks unpriced positions as unavailable.
  */
 export async function fetchHoldingQuotesAction(input: unknown): Promise<HoldingQuotes> {
   const parsed = inputSchema.safeParse(input);
@@ -28,7 +29,7 @@ export async function fetchHoldingQuotesAction(input: unknown): Promise<HoldingQ
     if (symbols.length === 0) continue;
     try {
       for (const quote of await fetchAssetQuotes(symbols, kind, currency.toUpperCase())) {
-        result[quoteKey(kind, quote.symbol)] = { price: quote.price, currency: quote.currency };
+        result[quoteKey(kind, quote.symbol)] = quote;
       }
     } catch {
       // keep what was fetched so far
@@ -38,7 +39,7 @@ export async function fetchHoldingQuotesAction(input: unknown): Promise<HoldingQ
 }
 
 const searchSchema = z.object({
-  query: z.string().trim().min(2).max(64),
+  query: z.string().trim().min(1).max(120),
   investmentType: z.enum(['STOCK', 'ETF', 'CRYPTO', 'PRECIOUS_METAL']),
 });
 
@@ -46,10 +47,16 @@ const searchSchema = z.object({
 export async function searchInstrumentsAction(input: unknown): Promise<InstrumentSuggestion[]> {
   const parsed = searchSchema.safeParse(input);
   if (!parsed.success || parsed.data.investmentType === 'PRECIOUS_METAL') return [];
-  try {
-    return await fetchInstrumentSuggestions(parsed.data.query, parsed.data.investmentType === 'CRYPTO' ? 'crypto' : 'stock');
-  } catch {
-    return [];
-  }
+  return fetchInstrumentSuggestions(parsed.data.query, parsed.data.investmentType === 'CRYPTO' ? 'crypto' : 'stock');
+}
+
+export async function discoverInstrumentsAction(input: unknown) {
+  const parsed = searchSchema.extend({ query: z.string().trim().min(2).max(120) }).parse(input);
+  return discoverInstrumentSuggestions(parsed.query, parsed.investmentType === 'CRYPTO' ? 'crypto' : 'stock');
+}
+
+export async function fetchListingQuotesAction(input: unknown) {
+  const ids = z.array(z.string().uuid()).min(1).max(10).parse(input);
+  return fetchListingQuotes(ids);
 }
 

@@ -1,4 +1,6 @@
 import 'server-only';
+import { assetQuoteSchema, type AssetQuote } from './schemas/asset-quotes';
+import { instrumentSearchPageSchema, listingQuotesPageSchema, type ListingQuote } from './schemas/investment-discovery';
 import { headers } from 'next/headers';
 import { SyncResponse } from './api-types';
 import { FxRates, parseCurrencyRates } from './fx';
@@ -29,11 +31,7 @@ export async function fetchCurrencyRates(base: string): Promise<FxRates | null> 
   return parseCurrencyRates(await res.json());
 }
 
-export interface AssetQuote {
-  symbol: string;
-  price: number;
-  currency: string;
-}
+export type { AssetQuote } from './schemas/asset-quotes';
 
 /** Live quotes for `symbols` in one namespace; empty when the API or the data provider is unavailable. */
 export async function fetchAssetQuotes(symbols: string[], kind: 'market' | 'crypto', currency: string): Promise<AssetQuote[]> {
@@ -49,16 +47,19 @@ export async function fetchAssetQuotes(symbols: string[], kind: 'market' | 'cryp
   if (!Array.isArray(payload)) return [];
   const quotes: AssetQuote[] = [];
   for (const row of payload) {
-    if (!row || typeof row !== 'object') continue;
-    const { symbol, price, currency: quoteCurrency } = row as Record<string, unknown>;
-    if (typeof symbol === 'string' && typeof price === 'number' && Number.isFinite(price) && price > 0 && typeof quoteCurrency === 'string') {
-      quotes.push({ symbol, price, currency: quoteCurrency.toUpperCase() });
-    }
+    const parsed = assetQuoteSchema.safeParse(row);
+    if (parsed.success) quotes.push(parsed.data);
   }
   return quotes;
 }
 
 export interface InstrumentSuggestion {
+  mic?: string;
+  cryptoId?: string | null;
+  instrumentId?: string;
+  listingId?: string;
+  isin?: string | null;
+  quote?: ListingQuote | null;
   symbol: string;
   name: string;
   exchange: string;
@@ -66,59 +67,49 @@ export interface InstrumentSuggestion {
   type: string;
 }
 
-/** Instrument search results (stocks/ETFs from the market provider, or crypto); empty on any failure. */
-function toSuggestion(row: unknown, kind: 'stock' | 'crypto'): InstrumentSuggestion[] {
-  if (!row || typeof row !== 'object') return [];
-  const r = row as Record<string, unknown>;
-  if (typeof r.symbol !== 'string' || !r.symbol.trim()) return [];
-  const rawType = typeof r.type === 'string' ? r.type.toUpperCase() : '';
-  return [{
-    symbol: r.symbol.trim().toUpperCase(),
-    name: typeof r.name === 'string' ? r.name : '',
-    exchange: typeof r.exchange === 'string' ? r.exchange : '',
-    currency: typeof r.currency === 'string' ? r.currency : '',
-    type: rawType || (kind === 'crypto' ? 'CRYPTO' : ''),
-  }];
+function mapInstrumentPage(page: ReturnType<typeof instrumentSearchPageSchema.parse>): InstrumentSuggestion[] {
+  return page.items.flatMap(item => item.listings.map(listing => ({
+    instrumentId: item.instrument_id, listingId: listing.listing_id, isin: item.isin,
+    symbol: listing.crypto_id && listing.crypto_id.length <= 64 ? listing.crypto_id : listing.symbol, name: item.name, exchange: listing.exchange,
+    currency: listing.currency, type: item.kind, quote: listing.quote, mic: listing.mic, cryptoId: listing.crypto_id,
+  }))).slice(0, 30);
 }
 
+/** Local catalog discovery. Errors remain errors; a provider outage must not look like no matches. */
 export async function fetchInstrumentSuggestions(query: string, kind: 'stock' | 'crypto'): Promise<InstrumentSuggestion[]> {
   const accessToken = await getAccessToken();
-  const trimmed = query.trim();
-  if (!accessToken || trimmed.length < 2) return [];
-  // Stocks, ETFs, metals and crypto come from one catalog search (name, ticker or ISIN);
-  // an API without it still has the provider searches.
-  const encodedQuery = encodeURIComponent(trimmed);
-  const catalog = await fetch(`${API_URL}/api/instruments/search/?query=${encodedQuery}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    cache: 'no-store',
-  }).catch(() => null);
-  if (catalog?.ok) {
-    const rows: unknown = await catalog.json();
-    if (Array.isArray(rows)) return rows.flatMap(row => toSuggestion(row, kind)).slice(0, 10);
-  }
-  const path = kind === 'crypto' ? 'crypto-search' : 'stock-search';
-  const res = await fetch(`${API_URL}/api/${path}/?query=${encodedQuery}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    cache: 'no-store',
+  if (!accessToken) throw new Error('Authentication required');
+  const params = new URLSearchParams({ query: query.trim() });
+  if (kind === 'crypto') params.set('kind', 'CRYPTO');
+  const res = await fetch(`${API_URL}/api/instruments/v2/search/?${params}`, {
+    headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store',
   });
-  if (!res.ok) return [];
-  const payload: unknown = await res.json();
-  if (!Array.isArray(payload)) return [];
-  const result: InstrumentSuggestion[] = [];
-  for (const row of payload) {
-    if (!row || typeof row !== 'object') continue;
-    const r = row as Record<string, unknown>;
-    if (typeof r.symbol !== 'string' || !r.symbol.trim()) continue;
-    result.push({
-      symbol: r.symbol.trim().toUpperCase(),
-      name: typeof r.name === 'string' ? r.name : '',
-      exchange: typeof r.exchange === 'string' ? r.exchange : '',
-      currency: typeof r.currency === 'string' ? r.currency : '',
-      type: typeof r.type === 'string' ? r.type.toUpperCase() : kind === 'crypto' ? 'CRYPTO' : '',
-    });
-    if (result.length >= 10) break;
-  }
-  return result;
+  if (!res.ok) throw new Error('Instrument search unavailable');
+  const page = instrumentSearchPageSchema.parse(await res.json());
+  return mapInstrumentPage(page);
+}
+
+export async function discoverInstrumentSuggestions(query: string, kind: 'stock' | 'crypto') {
+  const accessToken = await getAccessToken();
+  if (!accessToken) throw new Error('Authentication required');
+  const response = await fetch(`${API_URL}/api/instruments/v2/discover/`, {
+    method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, kind: kind === 'crypto' ? 'CRYPTO' : '' }), cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('External search unavailable');
+  const page = instrumentSearchPageSchema.parse(await response.json());
+  return { items: mapInstrumentPage(page), partial: page.partial };
+}
+
+export async function fetchListingQuotes(ids: string[]) {
+  const accessToken = await getAccessToken();
+  if (!accessToken) throw new Error('Authentication required');
+  const params = new URLSearchParams({ listings: ids.join(','), refresh: 'true' });
+  const response = await fetch(`${API_URL}/api/instruments/v2/quotes/?${params}`, {
+    headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('Quotes unavailable');
+  return listingQuotesPageSchema.parse(await response.json());
 }
 
 export async function fetchSyncPreference(): Promise<ParsedSyncPreference | null> {
@@ -153,7 +144,7 @@ export async function postSyncChanges(changes: Record<string, unknown>, expected
 
   for (let page = 0; page < 10000; page++) {
     // Serialize once: retries after a lost response must replay this exact UUID/body.
-    const body = JSON.stringify({ schema_version: 3, client_id: 'web-client',
+    const body = JSON.stringify({ schema_version: 4, client_id: 'web-client',
       request_id: crypto.randomUUID(), last_sync_token: token,
       sync_reset_generation: generation, restore_cursor: cursor, restore_page_size: RESTORE_PAGE_SIZE,
       restore_sync_token: restoreToken, changes: pendingChanges });
