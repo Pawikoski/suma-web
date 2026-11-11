@@ -22,6 +22,7 @@ export interface AppData {
   yearMonth: string;
   syncError: string | null;
   userEmail: string | null;
+  userId?: string | null;
 }
 
 const AppDataContext = createContext<AppData>({

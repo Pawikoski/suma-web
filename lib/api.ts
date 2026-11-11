@@ -77,11 +77,11 @@ function mapInstrumentPage(page: ReturnType<typeof instrumentSearchPageSchema.pa
 }
 
 /** Local catalog discovery. Errors remain errors; a provider outage must not look like no matches. */
-export async function fetchInstrumentSuggestions(query: string, kind: 'stock' | 'crypto'): Promise<InstrumentSuggestion[]> {
+export async function fetchInstrumentSuggestions(query: string, kind: '' | 'EQUITY' | 'ETF' | 'CRYPTO'): Promise<InstrumentSuggestion[]> {
   const accessToken = await getAccessToken();
   if (!accessToken) throw new Error('Authentication required');
   const params = new URLSearchParams({ query: query.trim() });
-  if (kind === 'crypto') params.set('kind', 'CRYPTO');
+  if (kind) params.set('kind', kind);
   const res = await fetch(`${API_URL}/api/instruments/v2/search/?${params}`, {
     headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store',
   });
@@ -90,12 +90,12 @@ export async function fetchInstrumentSuggestions(query: string, kind: 'stock' | 
   return mapInstrumentPage(page);
 }
 
-export async function discoverInstrumentSuggestions(query: string, kind: 'stock' | 'crypto') {
+export async function discoverInstrumentSuggestions(query: string, kind: '' | 'EQUITY' | 'ETF' | 'CRYPTO') {
   const accessToken = await getAccessToken();
   if (!accessToken) throw new Error('Authentication required');
   const response = await fetch(`${API_URL}/api/instruments/v2/discover/`, {
     method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, kind: kind === 'crypto' ? 'CRYPTO' : '' }), cache: 'no-store',
+    body: JSON.stringify({ query, kind }), cache: 'no-store',
   });
   if (!response.ok) throw new Error('External search unavailable');
   const page = instrumentSearchPageSchema.parse(await response.json());

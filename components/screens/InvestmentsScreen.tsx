@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ArrowDownCircle, ArrowUpCircle, BriefcaseBusiness, Coins, LineChart, Pencil, Plus, Save, ShoppingCart, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -13,6 +13,8 @@ import {
 import { fetchHoldingQuotesAction, searchInstrumentsAction, discoverInstrumentsAction, type HoldingQuotes } from '@/app/actions/prices';
 import type { InstrumentSuggestion } from '@/lib/api';
 import { useVisibleListingQuotes } from '@/lib/useVisibleListingQuotes';
+import { useLocalInstrumentSearch } from '@/lib/useLocalInstrumentSearch';
+import { filterLocalInstruments, ownedInstruments, type InvestmentSearchKind } from '@/lib/investment-local-search';
 import { useAppData } from '@/lib/AppDataContext';
 import { convertInvestmentValue, holdingMarketValue, portfolioValuation, quoteKey, quoteKindFor, settledPurchaseValue } from '@/lib/investment-valuation';
 import { T } from '@/lib/tokens';
@@ -22,6 +24,8 @@ import { useActiveMonthData } from '@/lib/useActiveMonthData';
 import Card from '@/components/ui/Card';
 import PrivacyAmount from '@/components/ui/PrivacyAmount';
 import { useSumaUiStore } from '@/lib/stores/ui-store';
+import pickerStyles from './InvestmentPicker.module.css';
+import * as Dialog from '@radix-ui/react-dialog';
 
 const TYPE_META: Record<InvestmentType, { label: string; color: string; bg: string }> = {
   STOCK: { label: 'Akcje', color: '#3B82F6', bg: '#DBEAFE' },
@@ -66,15 +70,15 @@ function InstrumentResults({ suggestions, onChoose, enabled }: { suggestions: In
   }
   const listing = (item: InstrumentSuggestion) => (
     <div key={item.listingId ?? `${item.symbol}:${item.exchange}`} data-listing-id={item.listingId}>
-    <button type="button" role="option" aria-selected={false}
-      aria-label={`${item.name}, ${item.symbol}, ${item.exchange}, ${item.currency}`}
+    <button type="button"
+      aria-label={`${item.name}, ${item.symbol}, ${item.exchange}, ${item.currency}, ${item.quote ? `cena ${Number(item.quote.price).toLocaleString('pl-PL', { maximumFractionDigits: 4 })} ${item.quote.currency}` : 'brak ceny'}`}
       onClick={() => onChoose(item)}
-      style={{ display: 'flex', flexWrap: 'wrap', width: '100%', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+      style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.35fr)', width: '100%', alignItems: 'start', gap: 12,
         padding: '14px 0', color: T.dark, background: 'transparent', border: 0, textAlign: 'left', cursor: 'pointer' }}>
-      <span><strong>{item.symbol}</strong><small style={{ display: 'block', color: T.muted, marginTop: 4 }}>
+      <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><strong>{item.symbol}</strong><small style={{ display: 'block', color: T.muted, marginTop: 4 }}>
         {[item.exchange, item.currency].filter(Boolean).join(' · ')}
       </small></span>
-      <span style={{ textAlign: 'right', marginLeft: 'auto', fontWeight: 750 }}>
+      <span style={{ textAlign: 'right', minWidth: 0, fontWeight: 750 }}>
         {item.quote ? <>{Number(item.quote.price).toLocaleString('pl-PL', { maximumFractionDigits: 4 })} {item.quote.currency}
           <small style={{ display: 'block', color: T.muted, fontWeight: 500, marginTop: 4 }}>
             <QuoteDetails quote={{ ...item.quote, price: Number(item.quote.price) }} />
@@ -92,12 +96,13 @@ function InstrumentResults({ suggestions, onChoose, enabled }: { suggestions: In
     {[...groups].map(([id, items]) => <section key={id} aria-label={items[0].name}
       style={{ border: `1px solid ${T.border}`, borderRadius: 14, padding: '14px 16px' }}>
       <strong style={{ display: 'block', color: T.dark, lineHeight: 1.45 }}>{items[0].name}</strong>
+      {items[0].matchReason === 'local_unconfirmed' && <small style={{ display: 'block', color: T.muted }}>Posiadana pozycja bez potwierdzonego notowania</small>}
       {items[0].matchReason === 'similar_name' && <small style={{ color: T.muted }}>Podobna nazwa — sprawdź, czy to właściwe aktywo</small>}
-      {items[0].isin && <small style={{ color: T.muted }}>{items[0].isin}</small>}
-      <div role="listbox" aria-label={`Notowania ${items[0].name}`}>{listing(items[0])}</div>
+      <small style={{ color: T.muted }}>{[items[0].type === 'ETF' ? 'ETF' : items[0].type === 'CRYPTO' ? 'Krypto' : items[0].type === 'METAL' ? 'Metale' : 'Akcje', items[0].isin].filter(Boolean).join(' · ')}</small>
+      <div role="group" aria-label={`Notowania ${items[0].name}`}>{listing(items[0])}</div>
       {items.length > 1 && <details>
         <summary style={{ color: T.accent, cursor: 'pointer', padding: '8px 0' }}>Inne giełdy ({items.length - 1})</summary>
-        <div role="listbox" aria-label={`Inne notowania ${items[0].name}`}>{items.slice(1).map(listing)}</div>
+        <div role="group" aria-label={`Inne notowania ${items[0].name}`}>{items.slice(1).map(listing)}</div>
       </details>}
     </section>)}
   </div>;
@@ -109,7 +114,7 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
   const router = useRouter();
   const pathname = usePathname();
   const { investmentHoldings, accounts, activeMonth, baseCurrency } = useActiveMonthData();
-  const { fxRates } = useAppData();
+  const { fxRates, userId } = useAppData();
   const [quotes, setQuotes] = useState<HoldingQuotes>({});
   const [accountId, setAccountId] = useState(initialAccountId);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -319,8 +324,8 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
           </Card>
         </div>
       </div>
-      {isCreateOpen && <HoldingFormModal accounts={investmentAccounts} baseCurrency={baseCurrency} onClose={() => setIsCreateOpen(false)} />}
-      {editingHolding && <HoldingFormModal accounts={investmentAccounts} baseCurrency={baseCurrency} holding={editingHolding} onClose={() => setEditingHolding(null)} />}
+      {isCreateOpen && <HoldingFormModal key={userId} accounts={investmentAccounts} holdings={investmentHoldings} quotes={quotes} userId={userId} initialAccountId={accountId === 'all' ? undefined : accountId} baseCurrency={baseCurrency} onClose={() => setIsCreateOpen(false)} />}
+      {editingHolding && <HoldingFormModal key={`${userId}:${editingHolding.id}`} accounts={investmentAccounts} holdings={investmentHoldings} quotes={quotes} userId={userId} baseCurrency={baseCurrency} holding={editingHolding} onClose={() => setEditingHolding(null)} />}
       {tradeHolding && <TradeModal
         holding={tradeHolding.holding}
         account={tradeHolding.holding.accountId ? accountById.get(tradeHolding.holding.accountId) ?? null : null}
@@ -453,17 +458,25 @@ function chipStyle(active: boolean): React.CSSProperties {
 
 function HoldingFormModal({
   accounts,
+  holdings,
+  quotes,
+  userId,
+  initialAccountId,
   baseCurrency,
   holding,
   onClose,
 }: {
   accounts: Account[];
+  holdings: InvestmentHolding[];
+  quotes: HoldingQuotes;
+  userId?: string | null;
+  initialAccountId?: string;
   baseCurrency: string;
   holding?: InvestmentHolding;
   onClose: () => void;
 }) {
   const router = useRouter();
-  const [accountId, setAccountId] = useState<string>(holding?.accountId ?? accounts[0]?.id ?? '');
+  const [accountId, setAccountId] = useState<string>(holding?.accountId ?? initialAccountId ?? accounts[0]?.id ?? '');
   const [symbol, setSymbol] = useState(holding?.symbol ?? '');
   const [name, setName] = useState(holding?.name ?? '');
   const [investmentType, setInvestmentType] = useState<InvestmentType>(holding?.investmentType ?? 'STOCK');
@@ -476,11 +489,18 @@ function HoldingFormModal({
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'failed' | 'ready'>('idle');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchAttempt, setSearchAttempt] = useState(0);
+  const [searchKind, setSearchKind] = useState<InvestmentSearchKind>('ALL');
+  const { data: localCache, remember } = useLocalInstrumentSearch(userId);
   const [searchScope, setSearchScope] = useState<'local' | 'external'>('local');
   const [searchPartial, setSearchPartial] = useState(false);
   const [manualEntry, setManualEntry] = useState(Boolean(holding));
   const [chosenInstrument, setChosenInstrument] = useState<InstrumentSuggestion | null>(null);
   const [priceNote, setPriceNote] = useState('');
+  const selecting = !holding && !manualEntry && !chosenInstrument;
+  const local = !searchQuery.trim() || searchState === 'failed';
+  const owned = useMemo(() => ownedInstruments(holdings.filter(item => item.accountId === accountId), quotes), [holdings, accountId, quotes]);
+  const localResults = useMemo(() => filterLocalInstruments([...(searchQuery.trim() ? suggestions : []), ...localCache.recent, ...owned, ...(searchQuery.trim() ? localCache.catalog : [])], searchQuery, searchKind), [suggestions, localCache, owned, searchQuery, searchKind]);
+  const visibleResults = local ? localResults : suggestions;
   // Search runs for a new position only, after the user stopped typing; picking a suggestion
   // clears the list so the picked symbol does not search again.
   useEffect(() => {
@@ -489,16 +509,17 @@ function HoldingFormModal({
     let cancelled = false;
     if (query.length < 1) return;
     const timer = setTimeout(() => {
-      const input = { query, investmentType: investmentType === 'PRECIOUS_METAL' ? 'STOCK' : investmentType };
+      const input = { query, investmentType: searchKind };
       const request = searchScope === 'external' ? discoverInstrumentsAction(input)
         : searchInstrumentsAction(input).then(items => ({ items, partial: false }));
-      request.then(result => { if (!cancelled) { setSuggestions(result.items); setSearchPartial(result.partial); setSearchState('ready'); } })
+      request.then(result => { if (!cancelled) { setSuggestions(result.items); remember(result.items); setSearchPartial(result.partial); setSearchState('ready'); } })
         .catch(() => { if (!cancelled) setSearchState('failed'); });
     }, 350);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [holding, searchQuery, investmentType, searchAttempt, searchScope, manualEntry, chosenInstrument]);
+  }, [holding, searchQuery, searchKind, searchAttempt, searchScope, manualEntry, chosenInstrument, remember]);
 
   const pickSuggestion = (suggestion: InstrumentSuggestion) => {
+    remember([suggestion], true);
     const nextType: InvestmentType = suggestion.type === 'ETF' ? 'ETF'
       : suggestion.type === 'CRYPTO' ? 'CRYPTO'
       : suggestion.type === 'METAL' ? 'PRECIOUS_METAL'
@@ -571,7 +592,7 @@ function HoldingFormModal({
   };
 
   return (
-    <ModalShell title={holding ? 'Edycja pozycji' : 'Nowa pozycja'} onClose={onClose}>
+    <ModalShell title={holding ? 'Edycja pozycji' : selecting ? 'Wybierz aktywo' : 'Nowa pozycja'} onClose={onClose} selection={selecting}>
       <div style={{ display: 'grid', gap: 12 }}>
         <select aria-label="Konto inwestycyjne" value={accountId} onChange={event => {
           const nextAccountId = event.target.value;
@@ -605,26 +626,38 @@ function HoldingFormModal({
           <input aria-label="Symbol" placeholder="Symbol" value={symbol} onChange={event => setSymbol(event.target.value.toUpperCase())} style={inputStyle} />
           <input aria-label="Nazwa inwestycji" placeholder="Nazwa" value={name} onChange={event => setName(event.target.value)} style={inputStyle} />
         </div>}
+        {selecting && <>
+        <div role="group" aria-label="Rodzaj aktywów" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {([['ALL','Wszystkie'],['ETF','ETF-y'],['STOCK','Akcje'],['CRYPTO','Krypto']] as const).map(([kind,label]) => <button key={kind} type="button" aria-pressed={searchKind === kind} style={chipStyle(searchKind === kind)} onClick={() => {
+            setSearchKind(kind); setSuggestions([]); setSearchScope('local'); setSearchPartial(false); setSearchState(searchQuery.trim() ? 'loading' : 'idle');
+          }}>{label}</button>)}
+        </div>
         {searchState === 'loading' && <div role="status">{searchScope === 'external' ? 'Sprawdzam źródła zewnętrzne…' : 'Szukam w katalogu…'}</div>}
         {searchState === 'failed' && <div role="alert">{searchScope === 'external' ? 'Nie udało się poszerzyć wyszukiwania. Dotychczasowe wyniki są nadal dostępne.' : 'Nie udało się wyszukać aktywów.'}
           <button type="button" style={secondaryButtonStyle} onClick={() => { setSearchState('loading'); setSearchAttempt(value => value + 1); }}>Spróbuj ponownie</button>
         </div>}
         {searchState === 'ready' && suggestions.length === 0 && <div role="status">Brak dopasowania. Spróbuj tickera lub ISIN.</div>}
-        {suggestions.length > 0 && <InstrumentResults key={`${searchQuery}:${investmentType}:${searchAttempt}:${searchScope}`} suggestions={suggestions} onChoose={pickSuggestion} enabled={searchState !== 'loading'} />}
+        {local && <div style={{ color: T.muted, fontSize: 13, lineHeight: 1.5 }}>
+          <strong style={{ display: 'block', color: T.dark }}>{searchQuery.trim() ? 'Zapisane wyniki' : 'Ostatnio wybrane i posiadane'}</strong>
+          {visibleResults.length ? 'Dane dostępne w tej przeglądarce. Sprawdź datę ceny przed wyborem.' : searchQuery.trim() ? 'Brak pasujących zapisanych aktywów. Ponów wyszukiwanie lub wpisz instrument ręcznie.' : 'Wpisz nazwę, ticker lub ISIN, aby znaleźć pierwsze aktywo.'}
+        </div>}
+        {visibleResults.length > 0 && <InstrumentResults key={`${searchQuery}:${searchKind}:${searchAttempt}:${searchScope}:${local}`} suggestions={visibleResults} onChoose={pickSuggestion} enabled={!local && searchState !== 'loading'} />}
         {searchPartial && <div role="status" style={{ color: T.muted, fontSize: 13 }}>Część źródeł jest niedostępna. Możesz wybrać znaleziony instrument lub spróbować ponownie.</div>}
         {!holding && !chosenInstrument && !manualEntry && searchQuery.trim().length >= 2 && <button type="button"
           disabled={searchState === 'loading'} style={secondaryButtonStyle} onClick={() => {
             setSearchScope('external'); setSearchAttempt(value => value + 1); setSearchState('loading'); setSearchPartial(false);
           }}>Szukaj poza katalogiem</button>}
+        </>}
         {!holding && !chosenInstrument && <button type="button" style={secondaryButtonStyle} onClick={() => {
           setManualEntry(value => !value); setSuggestions([]); setSearchState('idle'); setSearchQuery(''); setSearchScope('local'); setSearchPartial(false);
         }}>{manualEntry ? 'Wróć do wyszukiwarki' : 'Wpisz instrument ręcznie'}</button>}
+        {!selecting && <>
         {priceNote && <div style={{ color: T.muted, fontSize: 12 }}>{priceNote}</div>}
         <select aria-label="Typ inwestycji" value={investmentType} disabled={Boolean(chosenInstrument)} onChange={event => { setInvestmentType(event.target.value as InvestmentType); setSuggestions([]); setSearchScope('local'); setSearchPartial(false); if (searchQuery.trim() && !chosenInstrument && !manualEntry) setSearchState('loading'); }} style={inputStyle}>
           {Object.entries(TYPE_META).map(([type, meta]) => <option key={type} value={type}>{meta.label}</option>)}
         </select>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 92px', gap: 10 }}>
-          <input aria-label="Ilość" type="number" min="0" step="0.00000001" placeholder="Ilość" value={quantity} onChange={event => setQuantity(event.target.value)} style={inputStyle} />
+          <input aria-label="Ilość" autoFocus={Boolean(chosenInstrument)} type="number" min="0" step="0.00000001" placeholder="Ilość" value={quantity} onChange={event => setQuantity(event.target.value)} style={inputStyle} />
           <input aria-label="Cena jednostki" type="number" min="0" step="any" placeholder="Koszt (opcjonalnie)" value={unitPrice} onChange={event => setUnitPrice(event.target.value)} style={inputStyle} />
           <input aria-label="Waluta" value={currency} onChange={event => { setCurrency(event.target.value.toUpperCase()); setUnitPrice(''); }} style={inputStyle} />
         </div>
@@ -646,6 +679,7 @@ function HoldingFormModal({
             </button>
           )}
         </div>
+        </>}
       </div>
     </ModalShell>
   );
@@ -711,21 +745,28 @@ function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holdi
   );
 }
 
-function ModalShell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function ModalShell({ title, onClose, children, selection = false }: { title: string; onClose: () => void; children: React.ReactNode; selection?: boolean }) {
+  const [returnFocus] = useState(() => typeof document === 'undefined' ? null : document.activeElement);
   return (
-    <div role="dialog" aria-modal="true" aria-label={title} style={{
-      position: 'fixed', inset: 0, background: 'rgba(15,23,42,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 210, backdropFilter: 'blur(4px)', padding: 16,
+    <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}><Dialog.Portal>
+    <Dialog.Overlay style={{ position: 'fixed', inset: 0, zIndex: 209 }} />
+    <Dialog.Content asChild aria-describedby={undefined} onCloseAutoFocus={event => {
+      event.preventDefault(); if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus();
     }}>
-      <Card style={{ width: 500, maxWidth: '100%', maxHeight: '90vh', overflowY: 'auto', padding: 0, boxShadow: '0 20px 60px rgba(0,0,0,.2)' }}>
-        <div style={{ padding: '18px 20px', borderBottom: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ fontWeight: 850, fontSize: 16, color: T.dark }}>{title}</div>
+    <div aria-label={title} className={selection ? pickerStyles.overlay : undefined} style={{
+      position: 'fixed', inset: 0, background: 'rgba(15,23,42,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 210, backdropFilter: 'blur(4px)', padding: selection ? undefined : 16,
+    }}>
+      <Card key={selection ? 'picker' : 'form'} className={selection ? pickerStyles.card : undefined} style={{ width: selection ? undefined : 500, borderRadius: selection ? undefined : T.radius, maxWidth: '100%', maxHeight: selection ? undefined : '90vh', overflowY: selection ? undefined : 'auto', padding: 0, boxShadow: '0 20px 60px rgba(0,0,0,.2)' }}>
+        <div className={selection ? pickerStyles.header : undefined} style={{ padding: '18px 20px', borderBottom: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Dialog.Title asChild><div style={{ fontWeight: 850, fontSize: 16, color: T.dark }}>{title}</div></Dialog.Title>
           <button aria-label="Zamknij" onClick={onClose} style={{ color: T.muted, padding: 4, border: 'none', background: 'none', cursor: 'pointer' }}>
             <X size={18} />
           </button>
         </div>
-        <div style={{ padding: 20 }}>{children}</div>
+        <div className={selection ? pickerStyles.body : undefined} style={{ padding: selection ? undefined : 20 }}>{children}</div>
       </Card>
     </div>
+    </Dialog.Content></Dialog.Portal></Dialog.Root>
   );
 }
 

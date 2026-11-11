@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { fetchAssetQuotes, fetchInstrumentSuggestions, fetchListingQuotes, discoverInstrumentSuggestions, type InstrumentSuggestion } from '@/lib/api';
 import { quoteKey, quoteKindFor } from '@/lib/investment-valuation';
 import type { AssetQuote } from '@/lib/schemas/asset-quotes';
+import { catalogKind } from '@/lib/investment-local-search';
 
 const inputSchema = z.object({
   holdings: z.array(z.object({
@@ -40,19 +41,19 @@ export async function fetchHoldingQuotesAction(input: unknown): Promise<HoldingQ
 
 const searchSchema = z.object({
   query: z.string().trim().min(1).max(120),
-  investmentType: z.enum(['STOCK', 'ETF', 'CRYPTO', 'PRECIOUS_METAL']),
+  investmentType: z.enum(['ALL', 'STOCK', 'ETF', 'CRYPTO']),
 });
 
 /** Suggestions for the new-position form; metals have no provider search (the app lists futures tickers). */
 export async function searchInstrumentsAction(input: unknown): Promise<InstrumentSuggestion[]> {
   const parsed = searchSchema.safeParse(input);
-  if (!parsed.success || parsed.data.investmentType === 'PRECIOUS_METAL') return [];
-  return fetchInstrumentSuggestions(parsed.data.query, parsed.data.investmentType === 'CRYPTO' ? 'crypto' : 'stock');
+  if (!parsed.success) return [];
+  return fetchInstrumentSuggestions(parsed.data.query, catalogKind(parsed.data.investmentType));
 }
 
 export async function discoverInstrumentsAction(input: unknown) {
   const parsed = searchSchema.extend({ query: z.string().trim().min(2).max(120) }).parse(input);
-  return discoverInstrumentSuggestions(parsed.query, parsed.investmentType === 'CRYPTO' ? 'crypto' : 'stock');
+  return discoverInstrumentSuggestions(parsed.query, catalogKind(parsed.investmentType));
 }
 
 export async function fetchListingQuotesAction(input: unknown) {

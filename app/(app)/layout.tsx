@@ -39,7 +39,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const fxRates = await fetchCurrencyRates(data.baseCurrency).catch(() => null);
 
   return (
-    <AppDataProvider data={{ ...data, fxRates, syncError: syncResult.syncError, userEmail: session?.email ?? null }}>
+    <AppDataProvider data={{ ...data, fxRates, syncError: syncResult.syncError, userEmail: session?.email ?? null, userId: session?.userId ?? null }}>
       <AppShell>{children}</AppShell>
     </AppDataProvider>
   );
