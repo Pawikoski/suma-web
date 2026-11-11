@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ArrowDownCircle, ArrowUpCircle, BriefcaseBusiness, Coins, LineChart, Pencil, Plus, Save, ShoppingCart, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -10,8 +10,9 @@ import {
   tradeInvestmentHoldingAction,
   updateInvestmentHoldingAction,
 } from '@/app/actions/sync';
-import { fetchHoldingQuotesAction, searchInstrumentsAction, fetchListingQuotesAction, discoverInstrumentsAction, type HoldingQuotes } from '@/app/actions/prices';
+import { fetchHoldingQuotesAction, searchInstrumentsAction, discoverInstrumentsAction, type HoldingQuotes } from '@/app/actions/prices';
 import type { InstrumentSuggestion } from '@/lib/api';
+import { useVisibleListingQuotes } from '@/lib/useVisibleListingQuotes';
 import { useAppData } from '@/lib/AppDataContext';
 import { convertInvestmentValue, holdingMarketValue, portfolioValuation, quoteKey, quoteKindFor, settledPurchaseValue } from '@/lib/investment-valuation';
 import { T } from '@/lib/tokens';
@@ -53,15 +54,19 @@ function QuoteDetails({ quote }: { quote: HoldingQuotes[string] }) {
   </span>;
 }
 
-function InstrumentResults({ suggestions, onChoose }: { suggestions: InstrumentSuggestion[]; onChoose: (item: InstrumentSuggestion) => void }) {
+function InstrumentResults({ suggestions, onChoose, enabled }: { suggestions: InstrumentSuggestion[]; onChoose: (item: InstrumentSuggestion) => void; enabled: boolean }) {
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const prices = useVisibleListingQuotes(suggestions, enabled, resultsRef);
   const groups = new Map<string, InstrumentSuggestion[]>();
-  for (const item of suggestions) {
+  for (const original of suggestions) {
+    const item = { ...original, quote: prices.quotes[original.listingId ?? ''] ?? original.quote };
     // Only a server-confirmed identity groups listings; a shared name is insufficient.
     const key = item.instrumentId ?? item.listingId ?? `${item.type}:${item.symbol}:${item.exchange}`;
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   const listing = (item: InstrumentSuggestion) => (
-    <button key={item.listingId ?? `${item.symbol}:${item.exchange}`} type="button" role="option" aria-selected={false}
+    <div key={item.listingId ?? `${item.symbol}:${item.exchange}`} data-listing-id={item.listingId}>
+    <button type="button" role="option" aria-selected={false}
       aria-label={`${item.name}, ${item.symbol}, ${item.exchange}, ${item.currency}`}
       onClick={() => onChoose(item)}
       style={{ display: 'flex', flexWrap: 'wrap', width: '100%', alignItems: 'center', justifyContent: 'space-between', gap: 12,
@@ -76,8 +81,14 @@ function InstrumentResults({ suggestions, onChoose }: { suggestions: InstrumentS
           </small></> : <small style={{ color: T.muted }}>Brak ceny</small>}
       </span>
     </button>
+    {item.listingId && prices.loading.has(item.listingId) && <small style={{ display: 'block', color: T.muted }}>Odświeżanie ceny…</small>}
+    {item.listingId && prices.failed.has(item.listingId) && <div style={{ color: T.muted, fontSize: 12 }}>Nie udało się odświeżyć ceny.
+      <button type="button" aria-label={`Ponów cenę ${item.symbol} · ${item.exchange}`} onClick={() => prices.retry(item.listingId!)}
+        style={{ color: T.accent, border: 0, background: 'transparent', minHeight: 44, padding: '0 12px', cursor: 'pointer' }}>Ponów</button>
+    </div>}
+    </div>
   );
-  return <div style={{ display: 'grid', gap: 10 }}>
+  return <div ref={resultsRef} style={{ display: 'grid', gap: 10 }}>
     {[...groups].map(([id, items]) => <section key={id} aria-label={items[0].name}
       style={{ border: `1px solid ${T.border}`, borderRadius: 14, padding: '14px 16px' }}>
       <strong style={{ display: 'block', color: T.dark, lineHeight: 1.45 }}>{items[0].name}</strong>
@@ -487,18 +498,6 @@ function HoldingFormModal({
     return () => { cancelled = true; clearTimeout(timer); };
   }, [holding, searchQuery, investmentType, searchAttempt, searchScope, manualEntry, chosenInstrument]);
 
-  const quoteIds = suggestions.map(item => item.listingId).filter((id): id is string => Boolean(id)).slice(0, 8).join(',');
-  useEffect(() => {
-    if (!quoteIds) return;
-    let cancelled = false;
-    fetchListingQuotesAction(quoteIds.split(',')).then(page => {
-      if (!cancelled) setSuggestions(current => current.map(item => ({
-        ...item, quote: page.items.find(listing => listing.listing_id === item.listingId)?.quote ?? item.quote,
-      })));
-    }).catch(() => { /* Existing cached quotes remain usable. */ });
-    return () => { cancelled = true; };
-  }, [quoteIds]);
-
   const pickSuggestion = (suggestion: InstrumentSuggestion) => {
     const nextType: InvestmentType = suggestion.type === 'ETF' ? 'ETF'
       : suggestion.type === 'CRYPTO' ? 'CRYPTO'
@@ -611,7 +610,7 @@ function HoldingFormModal({
           <button type="button" style={secondaryButtonStyle} onClick={() => { setSearchState('loading'); setSearchAttempt(value => value + 1); }}>Spróbuj ponownie</button>
         </div>}
         {searchState === 'ready' && suggestions.length === 0 && <div role="status">Brak dopasowania. Spróbuj tickera lub ISIN.</div>}
-        {suggestions.length > 0 && <InstrumentResults suggestions={suggestions} onChoose={pickSuggestion} />}
+        {suggestions.length > 0 && <InstrumentResults key={`${searchQuery}:${investmentType}:${searchAttempt}:${searchScope}`} suggestions={suggestions} onChoose={pickSuggestion} enabled={searchState !== 'loading'} />}
         {searchPartial && <div role="status" style={{ color: T.muted, fontSize: 13 }}>Część źródeł jest niedostępna. Możesz wybrać znaleziony instrument lub spróbować ponownie.</div>}
         {!holding && !chosenInstrument && !manualEntry && searchQuery.trim().length >= 2 && <button type="button"
           disabled={searchState === 'loading'} style={secondaryButtonStyle} onClick={() => {
