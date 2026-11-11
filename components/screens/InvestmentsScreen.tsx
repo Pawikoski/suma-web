@@ -20,6 +20,7 @@ import { fallbackCurrency } from '@/lib/utils';
 import { useActiveMonthData } from '@/lib/useActiveMonthData';
 import Card from '@/components/ui/Card';
 import PrivacyAmount from '@/components/ui/PrivacyAmount';
+import { useSumaUiStore } from '@/lib/stores/ui-store';
 
 const TYPE_META: Record<InvestmentType, { label: string; color: string; bg: string }> = {
   STOCK: { label: 'Akcje', color: '#3B82F6', bg: '#DBEAFE' },
@@ -30,6 +31,11 @@ const TYPE_META: Record<InvestmentType, { label: string; color: string; bg: stri
 
 function formatQuantity(value: number) {
   return value.toLocaleString('pl-PL', { maximumFractionDigits: 8 });
+}
+
+function PrivateQuantity({ value }: { value: number }) {
+  const hidden = useSumaUiStore(state => state.privacyMode);
+  return <>{hidden ? '••••••' : formatQuantity(value)}</>;
 }
 
 function QuoteDetails({ quote }: { quote: HoldingQuotes[string] }) {
@@ -87,6 +93,7 @@ function InstrumentResults({ suggestions, onChoose }: { suggestions: InstrumentS
 }
 
 export default function InvestmentsScreen({ initialAccountId = 'all' }: { initialAccountId?: string }) {
+  const privacyMode = useSumaUiStore(state => state.privacyMode);
   const [viewedAt] = useState(() => Date.now());
   const router = useRouter();
   const pathname = usePathname();
@@ -244,18 +251,23 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <Card style={{ padding: 18 }}>
             <div style={{ color: T.dark, fontSize: 15, fontWeight: 850, marginBottom: 14 }}>Struktura portfela</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div aria-label="Udziały portfela" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {privacyMode ? <span>Struktura ukryta</span> : <>
               {byType.length === 0 && (
-                <div style={{ color: T.muted, fontSize: 13, lineHeight: 1.45 }}>{valuation.missingPositions > 0 ? 'Struktura będzie dostępna po uzupełnieniu wycen.' : 'Brak pozycji w wybranym koncie. Wolne środki są pokazane w podsumowaniu.'}</div>
+                <div style={{ color: T.muted, fontSize: 13, lineHeight: 1.45 }}>{valuation.allocationUnavailable === 'incomplete'
+                  ? 'Struktura będzie dostępna po uzupełnieniu cen i kursów walut aktywów oraz gotówki.'
+                  : valuation.allocationUnavailable === 'negative_cash'
+                    ? 'Udziały procentowe są niedostępne przy ujemnym saldzie gotówki. Saldo nadal jest uwzględnione w wartości portfela.'
+                    : 'Struktura pojawi się, gdy portfel będzie miał dodatnią wartość.'}</div>
               )}
               {byType.map(([type, value]) => {
-                const meta = TYPE_META[type];
-                const pct = investmentValue > 0 ? value / investmentValue * 100 : 0;
+                const meta = type === 'CASH' ? { label: 'Wolne środki', color: T.muted } : TYPE_META[type];
+                const pct = value / totalValue * 100;
                 return (
                   <div key={type}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginBottom: 5 }}>
                       <span style={{ color: T.mid, fontSize: 13, fontWeight: 750 }}>{meta.label}</span>
-                      <span style={{ color: T.dark, fontSize: 13, fontWeight: 850 }}>{Math.round(pct)}%</span>
+                      <span style={{ color: T.dark, fontSize: 13, fontWeight: 850 }}>{pct.toLocaleString('pl-PL', { maximumFractionDigits: 1 })}%</span>
                     </div>
                     <div style={{ height: 7, borderRadius: 999, background: T.bg, overflow: 'hidden' }}>
                       <div style={{ height: '100%', width: `${Math.min(100, pct)}%`, background: meta.color }} />
@@ -263,6 +275,7 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
                   </div>
                 );
               })}
+              </>}
             </div>
           </Card>
 
@@ -287,7 +300,7 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
                     </div>
                     <div style={{ textAlign: 'right' }}>
                       <div style={{ color: tx.type === 'OPENING_BALANCE' ? T.muted : tx.type === 'BUY' ? T.income : T.expense, fontSize: 12, fontWeight: 850 }}>{tx.type === 'OPENING_BALANCE' ? 'Stan portfela' : tx.type === 'BUY' ? 'Kupno' : 'Sprzedaż'}</div>
-                      <div style={{ color: T.muted, fontSize: 11 }}>{formatQuantity(tx.quantity)}</div>
+                      <div style={{ color: T.muted, fontSize: 11 }}><PrivateQuantity value={tx.quantity} /></div>
                     </div>
                   </div>
                 ))}
@@ -391,7 +404,7 @@ function HoldingCard({
       <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${T.border}`, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
         <div>
           <div style={{ color: T.muted, fontSize: 11, fontWeight: 750 }}>Ilość</div>
-          <div style={{ color: T.mid, fontSize: 13, fontWeight: 850 }}>{formatQuantity(holding.quantity)}</div>
+          <div style={{ color: T.mid, fontSize: 13, fontWeight: 850 }}><PrivateQuantity value={holding.quantity} /></div>
         </div>
         <div style={{ textAlign: 'right' }}>
           <div style={{ color: T.muted, fontSize: 11, fontWeight: 750 }}>Koszt jednostki</div>
@@ -679,7 +692,7 @@ function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holdi
     <ModalShell title={title} onClose={onClose}>
       <div style={{ display: 'grid', gap: 12 }}>
         <div style={{ padding: 12, borderRadius: 12, background: T.bg, color: T.mid, fontSize: 13 }}>
-          <div>Posiadasz <strong>{formatQuantity(holding.quantity)}</strong>. {holding.costBasisKnown === false ? 'Koszt zakupu nieznany.' : <>Średni koszt: <PrivacyAmount amount={holding.unitPrice} currency={holding.originalCostCurrency || holding.purchaseCurrency || holding.currency} style={{ fontWeight: 850 }} />.</>}</div>
+          <div>Posiadasz <strong><PrivateQuantity value={holding.quantity} /></strong>. {holding.costBasisKnown === false ? 'Koszt zakupu nieznany.' : <>Średni koszt: <PrivacyAmount amount={holding.unitPrice} currency={holding.originalCostCurrency || holding.purchaseCurrency || holding.currency} style={{ fontWeight: 850 }} />.</>}</div>
           <div style={{ marginTop: 6 }}>Wolne środki: <PrivacyAmount amount={freeCash} currency={account?.currency ?? holding.currency} style={{ fontWeight: 850 }} />. Wartość operacji: <PrivacyAmount amount={operationValue} currency={account?.currency ?? holding.currency} style={{ fontWeight: 850 }} />.</div>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>

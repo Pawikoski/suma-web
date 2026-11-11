@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import InvestmentsScreen from './InvestmentsScreen';
+import { useSumaUiStore } from '@/lib/stores/ui-store';
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/investments',
@@ -42,7 +43,7 @@ const mockedUseActiveMonthData = vi.mocked(useActiveMonthData);
 const mockedFetchQuotes = vi.mocked(fetchHoldingQuotesAction);
 const mockedSearch = vi.mocked(searchInstrumentsAction);
 
-beforeEach(() => { fxState.effectiveDate = null; });
+beforeEach(() => { fxState.effectiveDate = null; useSumaUiStore.setState({ privacyMode: false }); });
 
 const account = {
   id: 'acc-invest',
@@ -137,6 +138,21 @@ describe('InvestmentsScreen', () => {
     mockPortfolioData();
   });
 
+  it('includes cash in allocation and removes shares and quantities in privacy mode', async () => {
+    mockedFetchQuotes.mockResolvedValue({ 'market:AAPL': { price: 75, currency: 'USD' } });
+    const view = render(<InvestmentsScreen />);
+    const allocation = within(screen.getByLabelText('Udziały portfela'));
+    expect(await allocation.findByText('85,7%')).toBeVisible();
+    expect(allocation.getByText('14,3%')).toBeVisible();
+    expect(allocation.getByText('Wolne środki')).toBeVisible();
+    useSumaUiStore.setState({ privacyMode: true });
+    view.rerender(<InvestmentsScreen />);
+    expect(allocation.getByText('Struktura ukryta')).toBeVisible();
+    expect(allocation.queryByText(/%/)).not.toBeInTheDocument();
+    expect(screen.queryByText(String(holding.quantity))).not.toBeInTheDocument();
+    expect(screen.queryByText('600,00 zł')).not.toBeInTheDocument();
+  });
+
   it('values a position at its live quote and shows the result against cost', async () => {
     mockedFetchQuotes.mockResolvedValue({ 'market:AAPL': { price: 75, currency: 'USD' } });
     render(<InvestmentsScreen />);
@@ -180,7 +196,7 @@ describe('InvestmentsScreen', () => {
 
     expect(screen.getByText('Znana część portfela')).toBeVisible();
     expect(screen.getByText('Pozycje inwestycyjne')).toBeVisible();
-    expect(screen.getByText('Wolne środki')).toBeVisible();
+    expect(screen.getAllByText('Wolne środki')[0]).toBeVisible();
     expect(screen.queryByText('300,00 zł')).not.toBeInTheDocument();
     expect(screen.queryByText('200,00 zł')).not.toBeInTheDocument();
     expect(screen.getAllByText('100,00 zł').length).toBeGreaterThan(0);

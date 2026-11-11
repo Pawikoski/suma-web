@@ -49,7 +49,7 @@ export function portfolioValuation(
   let missingPositions = 0;
   let missingCash = 0;
   let missingCost = false;
-  const allocation = new Map<InvestmentType, number>();
+  const allocation = new Map<InvestmentType | 'CASH', number>();
   for (const holding of holdings.filter(item => item.quantity > 0)) {
     const quote = quotes[quoteKey(quoteKindFor(holding.investmentType), holding.symbol)];
     const value = quote && Number.isFinite(quote.price) && quote.price > 0
@@ -68,11 +68,16 @@ export function portfolioValuation(
     if (value === null) missingCash++;
     else knownCash += value;
   }
+  const knownTotal = knownAssets + knownCash;
+  const complete = missingPositions === 0 && missingCash === 0;
+  const allocationUnavailable = !complete || !Number.isFinite(knownTotal) ? 'incomplete'
+    : accounts.some(account => account.balance < 0) ? 'negative_cash'
+      : knownTotal <= 0 ? 'empty' : null;
+  if (knownCash > 0) allocation.set('CASH', knownCash);
   return {
-    knownAssets, knownCash, knownTotal: knownAssets + knownCash, missingPositions, missingCash,
-    complete: missingPositions === 0 && missingCash === 0,
+    knownAssets, knownCash, knownTotal, missingPositions, missingCash, complete, allocationUnavailable,
     unrealizedPnl: missingPositions === 0 && !missingCost ? knownAssets - cost : null,
-    allocation: missingPositions === 0 ? Array.from(allocation.entries()).sort((a, b) => b[1] - a[1]) : [],
+    allocation: allocationUnavailable === null ? Array.from(allocation.entries()).filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]) : [],
   };
 }
 
