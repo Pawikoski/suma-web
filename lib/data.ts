@@ -153,6 +153,8 @@ export type InvestmentType = 'STOCK' | 'ETF' | 'CRYPTO' | 'PRECIOUS_METAL';
 export type InvestmentTransactionType = 'BUY' | 'SELL' | 'OPENING_BALANCE';
 
 export interface InvestmentTransaction {
+  cashAmount?: string | null;
+  cashCurrency?: string | null;
   costBasisKnown?: boolean;
   originalCostTotal?: string | null;
   originalCostCurrency?: string | null;

@@ -745,6 +745,8 @@ function cloneInvestmentHoldingForDeletion(holding: SyncInvestmentHolding, updat
 
 function cloneInvestmentTransactionForDeletion(transaction: SyncInvestmentTransaction, updatedAt: string) {
   return {
+    cash_amount: transaction.cash_amount,
+    cash_currency: transaction.cash_currency,
     id: transaction.id,
     holding_id: transaction.holding_id,
     type: transaction.type,

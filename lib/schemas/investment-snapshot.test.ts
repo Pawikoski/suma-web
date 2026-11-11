@@ -17,4 +17,15 @@ describe('snapshot sync boundary', () => {
     expect(syncInvestmentTransactionSchema.safeParse({ ...opening, type: 'BUY' }).success).toBe(false);
     expect(syncInvestmentTransactionSchema.safeParse({ ...opening, import_operation_id: null }).success).toBe(false);
   });
+  it('keeps original cost and verified cash settlement as separate decimal amounts', () => {
+    const trade = { ...opening, type: 'BUY', cost_basis_known: true, unit_price: '100',
+      original_cost_total: '300.123456789012345678', original_cost_currency: 'EUR',
+      cash_amount: '1290.530000000000000001', cash_currency: 'PLN' };
+    expect(syncInvestmentTransactionSchema.parse(trade)).toMatchObject({
+      original_cost_total: trade.original_cost_total, original_cost_currency: 'EUR',
+      cash_amount: trade.cash_amount, cash_currency: 'PLN' });
+    for (const patch of [{ cash_amount: null }, { cash_currency: null }, { cash_amount: '-1' }, { type: 'OPENING_BALANCE' }]) {
+      expect(syncInvestmentTransactionSchema.safeParse({ ...trade, ...patch }).success).toBe(false);
+    }
+  });
 });

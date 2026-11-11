@@ -253,6 +253,8 @@ export function mapSyncData(data: SyncServerChanges, yearMonth: string, preferre
     const mapped = {
       id: tx.id,
       holdingId: tx.holding_id,
+      cashAmount: tx.cash_amount,
+      cashCurrency: tx.cash_currency,
       costBasisKnown: tx.cost_basis_known,
       originalCostTotal: tx.original_cost_total,
       originalCostCurrency: tx.original_cost_currency,

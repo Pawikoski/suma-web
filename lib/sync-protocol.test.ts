@@ -72,11 +72,11 @@ it('asks for large restore pages because every load restores the whole snapshot'
   expect(JSON.parse(mock.mock.calls[0][1].body).restore_page_size).toBe(1000);
 });
 
-it('declares v3 even for the first read', async () => {
+it('declares v5 even for the first read', async () => {
   const mock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ...page, new_sync_token: '500', has_more: false }) });
   vi.stubGlobal('fetch', mock);
   await fetchSync();
-  expect(JSON.parse(mock.mock.calls[0][1].body).schema_version).toBe(3);
+  expect(JSON.parse(mock.mock.calls[0][1].body).schema_version).toBe(5);
 });
 
 it.each([400, 409, 429])('does not retry permanent HTTP %s and hides response data', async status => {

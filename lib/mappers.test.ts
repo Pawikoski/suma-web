@@ -406,6 +406,8 @@ describe('mapSyncData', () => {
       {
         ...baseChange,
         id: 'investment-tx-valid',
+        cash_amount: '860.550000000000000001',
+        cash_currency: 'PLN',
         holding_id: 'holding-valid',
         type: 'BUY',
         quantity: 2,
@@ -423,7 +425,7 @@ describe('mapSyncData', () => {
       id: 'holding-valid',
       accountName: 'Broker',
       value: 200,
-      transactions: [{ id: 'investment-tx-valid' }],
+      transactions: [{ id: 'investment-tx-valid', cashAmount: '860.550000000000000001', cashCurrency: 'PLN' }],
     });
   });
 });

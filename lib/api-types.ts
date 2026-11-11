@@ -123,6 +123,8 @@ export interface SyncInvestmentHolding {
 }
 
 export interface SyncInvestmentTransaction {
+  cash_amount?: string | null;
+  cash_currency?: string | null;
   cost_basis_known?: boolean;
   original_cost_total?: string | null;
   original_cost_currency?: string | null;

@@ -224,6 +224,8 @@ export const syncInvestmentHoldingSchema = z.object({
 }).refine(validInvestmentCost, 'Niespójny koszt pozycji.');
 
 export const syncInvestmentTransactionSchema = z.object({
+  cash_amount: nonnegativeDecimalLike.nullable().optional(),
+  cash_currency: z.string().regex(/^[A-Z0-9]{1,12}$/).nullable().optional(),
   ...investmentCostFields,
   ...syncBaseFields,
   holding_id: optionalNullableString.default(null),
@@ -235,7 +237,10 @@ export const syncInvestmentTransactionSchema = z.object({
   notes: z.string().optional().default(''),
 }).refine(value => validInvestmentCost(value) && (value.type === 'OPENING_BALANCE'
   ? Boolean(value.import_operation_id && value.source_fingerprint) && (!value.cost_basis_known || value.original_cost_total != null)
-  : value.cost_basis_known && value.quantity > 0 && Number(value.unit_price) > 0), 'Niespójna operacja inwestycyjna.');
+  : value.cost_basis_known && value.quantity > 0 && Number(value.unit_price) > 0), 'Niespójna operacja inwestycyjna.')
+  .refine(value => (value.cash_amount == null && value.cash_currency == null) ||
+    (value.cash_amount != null && value.cash_currency != null && value.type !== 'OPENING_BALANCE'),
+  'Kwota i waluta rozliczenia muszą występować razem; stan posiadania nie zmienia gotówki.');
 
 export const syncAccountInterestSchema = z.object({
   ...syncBaseFields,

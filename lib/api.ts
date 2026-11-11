@@ -144,7 +144,7 @@ export async function postSyncChanges(changes: Record<string, unknown>, expected
 
   for (let page = 0; page < 10000; page++) {
     // Serialize once: retries after a lost response must replay this exact UUID/body.
-    const body = JSON.stringify({ schema_version: 4, client_id: 'web-client',
+    const body = JSON.stringify({ schema_version: 5, client_id: 'web-client',
       request_id: crypto.randomUUID(), last_sync_token: token,
       sync_reset_generation: generation, restore_cursor: cursor, restore_page_size: RESTORE_PAGE_SIZE,
       restore_sync_token: restoreToken, changes: pendingChanges });
