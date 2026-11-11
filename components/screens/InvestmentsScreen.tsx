@@ -42,9 +42,9 @@ function QuoteDetails({ quote }: { quote: HoldingQuotes[string] }) {
     ? new Intl.DateTimeFormat('pl-PL', { day: 'numeric', month: 'short', timeZone: 'UTC', ...(!isClose ? { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' as const } : {}) }).format(date)
     : null;
   const source = quote.source === 'marketstack' ? 'Marketstack' : quote.source === 'coingecko' ? 'CoinGecko' : quote.source === 'yahoo' ? 'Yahoo Finance' : null;
-  return <div style={{ color: T.muted, fontSize: 12, lineHeight: 1.45 }}>
+  return <span style={{ display: 'block', color: T.muted, fontSize: 12, lineHeight: 1.45 }}>
     {[formatted ? `${label} · ${formatted}` : null, source, !quote.as_of ? 'Data notowania nieznana' : null].filter(Boolean).join(' · ')}
-  </div>;
+  </span>;
 }
 
 function InstrumentResults({ suggestions, onChoose }: { suggestions: InstrumentSuggestion[]; onChoose: (item: InstrumentSuggestion) => void }) {
@@ -66,7 +66,7 @@ function InstrumentResults({ suggestions, onChoose }: { suggestions: InstrumentS
       <span style={{ textAlign: 'right', marginLeft: 'auto', fontWeight: 750 }}>
         {item.quote ? <>{Number(item.quote.price).toLocaleString('pl-PL', { maximumFractionDigits: 4 })} {item.quote.currency}
           <small style={{ display: 'block', color: T.muted, fontWeight: 500, marginTop: 4 }}>
-            {item.quote.freshness === 'stale' ? 'Starsza cena' : 'Zamknięcie'} · {item.quote.as_of?.slice(0, 10)}
+            <QuoteDetails quote={{ ...item.quote, price: Number(item.quote.price) }} />
           </small></> : <small style={{ color: T.muted }}>Brak ceny</small>}
       </span>
     </button>

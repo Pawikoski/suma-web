@@ -229,6 +229,21 @@ describe('InvestmentsScreen', () => {
     expect(screen.getByRole('button', { name: 'Przejdź do kont' })).toBeVisible();
   });
 
+  it.each([null, '2026-11-11T02:40:00Z'])('labels crypto search quotes without inventing a closing session (%s)', async (asOf) => {
+    const user = userEvent.setup();
+    mockPortfolioData({ investmentHoldings: [] });
+    mockedSearch.mockResolvedValue([{ symbol: 'bitcoin', name: 'Bitcoin', exchange: '', currency: 'USD', type: 'CRYPTO',
+      quote: { price: '123.45', currency: 'USD', price_unit: 'USD', source: 'coingecko', price_kind: 'last',
+        freshness: asOf ? 'delayed' : 'unknown', as_of: asOf, fetched_at: '2026-11-11T02:41:00Z' } }]);
+    render(<InvestmentsScreen />);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.type(screen.getByLabelText('Szukaj aktywów'), 'bitcoin');
+    expect(await screen.findByText(asOf ? /Notowanie · .*CoinGecko/ : /Pobrano · .*Data notowania nieznana/)).toBeVisible();
+    expect(screen.queryByText(/Zamknięcie/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: /Bitcoin/ }));
+    expect(screen.getByLabelText('Cena jednostki')).toHaveValue(null);
+  });
+
   it('retries a failed search and can replace a selected instrument with a new query', async () => {
     const user = userEvent.setup();
     mockPortfolioData({ investmentHoldings: [] });
