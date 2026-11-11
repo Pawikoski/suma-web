@@ -54,6 +54,7 @@ export async function fetchAssetQuotes(symbols: string[], kind: 'market' | 'cryp
 }
 
 export interface InstrumentSuggestion {
+  matchReason?: string;
   mic?: string;
   cryptoId?: string | null;
   instrumentId?: string;
@@ -69,7 +70,7 @@ export interface InstrumentSuggestion {
 
 function mapInstrumentPage(page: ReturnType<typeof instrumentSearchPageSchema.parse>): InstrumentSuggestion[] {
   return page.items.flatMap(item => item.listings.map(listing => ({
-    instrumentId: item.instrument_id, listingId: listing.listing_id, isin: item.isin,
+    instrumentId: item.instrument_id, listingId: listing.listing_id, isin: item.isin, matchReason: item.match_reason,
     symbol: listing.crypto_id && listing.crypto_id.length <= 64 ? listing.crypto_id : listing.symbol, name: item.name, exchange: listing.exchange,
     currency: listing.currency, type: item.kind, quote: listing.quote, mic: listing.mic, cryptoId: listing.crypto_id,
   }))).slice(0, 30);

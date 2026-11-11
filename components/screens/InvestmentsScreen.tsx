@@ -75,6 +75,7 @@ function InstrumentResults({ suggestions, onChoose }: { suggestions: InstrumentS
     {[...groups].map(([id, items]) => <section key={id} aria-label={items[0].name}
       style={{ border: `1px solid ${T.border}`, borderRadius: 14, padding: '14px 16px' }}>
       <strong style={{ display: 'block', color: T.dark, lineHeight: 1.45 }}>{items[0].name}</strong>
+      {items[0].matchReason === 'similar_name' && <small style={{ color: T.muted }}>Podobna nazwa — sprawdź, czy to właściwe aktywo</small>}
       {items[0].isin && <small style={{ color: T.muted }}>{items[0].isin}</small>}
       <div role="listbox" aria-label={`Notowania ${items[0].name}`}>{listing(items[0])}</div>
       {items.length > 1 && <details>

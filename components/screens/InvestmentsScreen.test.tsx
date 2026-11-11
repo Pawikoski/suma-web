@@ -244,6 +244,21 @@ describe('InvestmentsScreen', () => {
     expect(screen.getByLabelText('Cena jednostki')).toHaveValue(null);
   });
 
+  it('keeps a typo query visible and labels a similar-name suggestion before selection', async () => {
+    const user = userEvent.setup();
+    mockPortfolioData({ investmentHoldings: [] });
+    mockedSearch.mockResolvedValue([{ symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', currency: 'USD', type: 'EQUITY',
+      matchReason: 'similar_name' }]);
+    render(<InvestmentsScreen />);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.type(screen.getByLabelText('Szukaj aktywów'), 'Aplpe');
+    expect(await screen.findByText('Podobna nazwa — sprawdź, czy to właściwe aktywo')).toBeVisible();
+    expect(screen.getByLabelText('Szukaj aktywów')).toHaveValue('Aplpe');
+    expect(screen.getByLabelText('Cena jednostki')).toHaveValue(null);
+    await user.click(screen.getByRole('option', { name: /Apple Inc/ }));
+    expect(screen.getByText('AAPL · NASDAQ · USD')).toBeVisible();
+  });
+
   it('retries a failed search and can replace a selected instrument with a new query', async () => {
     const user = userEvent.setup();
     mockPortfolioData({ investmentHoldings: [] });
