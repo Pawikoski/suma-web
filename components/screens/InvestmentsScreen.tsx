@@ -87,6 +87,7 @@ function InstrumentResults({ suggestions, onChoose }: { suggestions: InstrumentS
 }
 
 export default function InvestmentsScreen({ initialAccountId = 'all' }: { initialAccountId?: string }) {
+  const [viewedAt] = useState(() => Date.now());
   const router = useRouter();
   const pathname = usePathname();
   const { investmentHoldings, accounts, activeMonth, baseCurrency } = useActiveMonthData();
@@ -132,6 +133,10 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
     baseCurrency,
   );
   const valuation = portfolioValuation(filtered, selectedAccounts, quotes, portfolioCurrency, fxRates);
+  const usesFx = filtered.some(holding => holding.quantity > 0 && quotes[quoteKey(quoteKindFor(holding.investmentType), holding.symbol)]?.currency !== portfolioCurrency && marketValueOf(holding) !== null)
+    || selectedAccounts.some(account => account.balance !== 0 && account.currency !== portfolioCurrency && convertInvestmentValue(account.balance, account.currency, portfolioCurrency, fxRates) !== null);
+  const fxDate = fxRates?.effectiveDate;
+  const olderFx = Boolean(fxDate && viewedAt - new Date(`${fxDate}T00:00:00Z`).getTime() > 7 * 86400000);
   const investmentValue = valuation.knownAssets;
   const freeCash = valuation.knownCash;
   const totalValue = valuation.knownTotal;
@@ -176,6 +181,9 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
           <div style={{ color: T.muted, fontSize: 12, fontWeight: 850, letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>{valuation.complete ? 'Wartość łączna' : 'Znana część portfela'}</div>
           <PrivacyAmount amount={totalValue} currency={portfolioCurrency} style={{ display: 'block', color: T.dark, fontSize: 34, fontWeight: 850 }} />
           <div style={{ color: T.muted, fontSize: 13, marginTop: 10 }}>{filtered.length} pozycji plus wolne środki</div>
+          {usesFx && <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>
+            {fxDate ? `${olderFx ? 'Starsze kursy NBP' : 'Kursy NBP'} · ${fxDate}` : 'Data kursów walut nieznana'}
+          </div>}
           {filtered.length > 0 && (
             <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>
               {unrealizedPnl === null ? `Wynik niedostępny — brakuje ceny, kursu lub kosztu rozliczenia w ${portfolioCurrency}.` : <>Wynik niezrealizowany: <PrivacyAmount amount={unrealizedPnl} currency={portfolioCurrency} style={{ color: unrealizedPnl >= 0 ? T.income : T.expense, fontWeight: 800 }} /></>}

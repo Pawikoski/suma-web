@@ -30,8 +30,9 @@ vi.mock('@/app/actions/prices', () => ({
   fetchListingQuotesAction: vi.fn().mockResolvedValue({ items: [], status: 'cached' }),
 }));
 
+const fxState = vi.hoisted(() => ({ effectiveDate: null as string | null }));
 vi.mock('@/lib/AppDataContext', () => ({
-  useAppData: () => ({ fxRates: { base: 'PLN', rates: { USD: 4 } } }),
+  useAppData: () => ({ fxRates: { base: 'PLN', rates: { USD: 4 }, effectiveDate: fxState.effectiveDate } }),
 }));
 
 import { useActiveMonthData } from '@/lib/useActiveMonthData';
@@ -40,6 +41,8 @@ import { fetchHoldingQuotesAction, searchInstrumentsAction, discoverInstrumentsA
 const mockedUseActiveMonthData = vi.mocked(useActiveMonthData);
 const mockedFetchQuotes = vi.mocked(fetchHoldingQuotesAction);
 const mockedSearch = vi.mocked(searchInstrumentsAction);
+
+beforeEach(() => { fxState.effectiveDate = null; });
 
 const account = {
   id: 'acc-invest',
@@ -162,6 +165,14 @@ describe('InvestmentsScreen', () => {
     expect(screen.getByText(/Wynik niedostępny/)).toBeVisible();
     expect(screen.getByText('Brak wyceny')).toBeVisible();
     expect(screen.queryByText(/wg kosztu/)).not.toBeInTheDocument();
+  });
+
+  it.each([null, '2000-05-22'])('shows the FX source date only when conversion is used (%s)', async (sourceDate) => {
+    fxState.effectiveDate = sourceDate;
+    mockPortfolioData();
+    mockedFetchQuotes.mockResolvedValue({ 'market:AAPL': { price: 150, currency: 'USD', as_of: '2026-11-11T02:40:00Z' } });
+    render(<InvestmentsScreen />);
+    expect(await screen.findByText(sourceDate ? 'Starsze kursy NBP · 2000-05-22' : 'Data kursów walut nieznana')).toBeVisible();
   });
 
   it('shows total value, invested value, and free cash separately', () => {

@@ -6,14 +6,25 @@ const fx = { base: 'PLN', rates: { USD: 3.65, EUR: 4.25 } };
 describe('parseCurrencyRates', () => {
   it('reads the api payload into a rate table', () => {
     expect(parseCurrencyRates({ base_currency: 'PLN', rates: [{ currency_code: 'USD', rate_to_base: 3.65 }, { currency_code: 'EUR', rate_to_base: '4.25' }] }))
-      .toEqual({ base: 'PLN', rates: { USD: 3.65, EUR: 4.25 } });
+      .toEqual({ base: 'PLN', rates: { USD: 3.65, EUR: 4.25 }, effectiveDate: null });
   });
 
   it('ignores rows without a usable rate and bad payloads', () => {
     expect(parseCurrencyRates({ base_currency: 'PLN', rates: [{ currency_code: 'USD', rate_to_base: 0 }, { currency_code: 'EUR' }, null] }))
-      .toEqual({ base: 'PLN', rates: {} });
+      .toEqual({ base: 'PLN', rates: {}, effectiveDate: null });
     expect(parseCurrencyRates(null)).toBeNull();
     expect(parseCurrencyRates({ rates: [] })).toBeNull();
+  });
+
+  it('preserves only a valid source date and rejects trailing garbage in rates', () => {
+    const payload = { base_currency: 'PLN', effective_date: '2026-11-09', rates: [
+      { currency_code: 'EUR', rate_to_base: '4.25' }, { currency_code: 'USD', rate_to_base: '3.65oops' },
+      { currency_code: 'GBP', rate_to_base: '0x10' },
+    ] };
+    expect(parseCurrencyRates(payload)).toEqual({ base: 'PLN', rates: { EUR: 4.25 }, effectiveDate: '2026-11-09' });
+    for (const invalid of ['2026-02-30', 'yesterday', null, '2026-11-09T12:00:00Z']) {
+      expect(parseCurrencyRates({ ...payload, effective_date: invalid })?.effectiveDate).toBeNull();
+    }
   });
 });
 
