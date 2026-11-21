@@ -80,10 +80,10 @@ describe('investment server actions', () => {
     }));
   });
 
-  function withHolding(extra = {}) {
+  function withHolding(extra = {}, accountExtra = {}) {
     mockedFetchSync.mockResolvedValue(parseSyncResponse({
       request_id: 'identity', new_sync_token: '1', applied: {}, conflicts: [], errors: [],
-      server_changes: { accounts: [investmentAccount()], investment_holdings: [{ ...holding(), ...extra }],
+      server_changes: { accounts: [{ ...investmentAccount(), ...accountExtra }], investment_holdings: [{ ...holding(), ...extra }],
         investment_transactions: [], categories: [], transactions: [], transaction_splits: [], category_budgets: [], overall_budgets: [] },
     }));
   }
@@ -156,6 +156,18 @@ describe('investment server actions', () => {
       accounts: [expect.objectContaining({ balance: '650.00' })],
       investment_holdings: [expect.objectContaining({ ...provenance, quantity: 1, cost_basis_known: false, original_cost_total: null, unit_price: '0.00000000' })],
       investment_transactions: [expect.objectContaining({ type: 'SELL', currency: 'PLN', unit_price: '150.00000000' })],
+    }), 0);
+  });
+
+  it('books investment cash separately from the regular account ledger', async () => {
+    withHolding({}, { balance_anchor: '350.00' });
+
+    const result = await tradeInvestmentHoldingAction({ holdingId: 'holding-aapl', type: 'SELL', quantity: 0.5, unitPrice: 110 });
+
+    expect(result.ok).toBe(true);
+    expect(mockedPostSyncChanges).toHaveBeenCalledWith(expect.objectContaining({
+      accounts: [expect.objectContaining({ balance: '555.00', balance_anchor: '405.00' })],
+      investment_transactions: [expect.objectContaining({ type: 'SELL', cash_amount: '55.00', cash_currency: 'PLN' })],
     }), 0);
   });
 

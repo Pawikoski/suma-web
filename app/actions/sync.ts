@@ -1608,7 +1608,8 @@ async function executeTradeInvestmentHoldingAction(input: unknown): Promise<Acti
   }
 
   const updatedAt = nowIso();
-  const value = parsed.data.quantity * parsed.data.unitPrice;
+  const value = Number(money(parsed.data.quantity * parsed.data.unitPrice));
+  if (!Number.isFinite(value)) return { ok: false, message: 'Kwota rozliczenia jest zbyt duża.' };
   const accountBalance = parseFloat(account.balance);
   if (!Number.isFinite(accountBalance)) return { ok: false, message: 'Saldo konta inwestycyjnego jest niepoprawne.' };
   if (parsed.data.type === 'BUY' && value > accountBalance + 0.000001) {
@@ -1622,8 +1623,12 @@ async function executeTradeInvestmentHoldingAction(input: unknown): Promise<Acti
   }
   const balanceDelta = parsed.data.type === 'BUY' ? -value : value;
 
+  const accountChange = cloneAccountWithBalance(account, accountBalance + balanceDelta, updatedAt);
+  // Investment trades change free cash outside the regular transaction ledger.
+  if (account.balance_anchor != null) accountChange.balance_anchor = money(Number(account.balance_anchor) + balanceDelta);
+
   const sync = await postSyncChanges({
-    accounts: [cloneAccountWithBalance(account, parseFloat(account.balance) + balanceDelta, updatedAt)],
+    accounts: [accountChange],
     investment_holdings: [
       {
         ...cloneInvestmentHoldingForDeletion(holding, updatedAt),
@@ -1639,6 +1644,8 @@ async function executeTradeInvestmentHoldingAction(input: unknown): Promise<Acti
         quantity: parsed.data.quantity,
         unit_price: investmentUnitPrice(parsed.data.unitPrice),
         currency: account.currency,
+        cash_amount: money(value),
+        cash_currency: account.currency,
         date: updatedAt,
         notes: parsed.data.notes ?? '',
         updated_at: updatedAt,
