@@ -648,7 +648,7 @@ function HoldingFormModal({
       <div className={pickerStyles.form}>
         {accounts.map(item => <button key={item.id} type="button" className={pickerStyles.accountChoice} onClick={() => {
           setAccountId(item.id);
-          if (!chosenInstrument) setCurrency(item.currency);
+          if (!chosenInstrument && !unitPrice.trim()) setCurrency(item.currency);
         }}>
           <span className={pickerStyles.mark}><BriefcaseBusiness size={17} /></span>
           <span><strong>{item.name}</strong><small>{item.currency} · <PrivacyAmount amount={item.balance} currency={item.currency} /> wolnych środków</small></span>
@@ -737,7 +737,7 @@ function HoldingFormModal({
             </select>
           </label>}
           <label className={pickerStyles.field}>{matchingHolding ? 'Dodaję jednostki do stanu' : 'Łącznie posiadam'}
-            <input name="quantity" autoFocus={Boolean(chosenInstrument)} type="number" inputMode="decimal" required min="0.00000001" step="any" value={quantity} onChange={event => setQuantity(event.target.value)} />
+            <input name="quantity" autoFocus={Boolean(chosenInstrument)} type="number" inputMode="decimal" required min={Number.MIN_VALUE} step="any" value={quantity} onChange={event => setQuantity(event.target.value)} />
           </label>
           <div className={pickerStyles.columns}>
             <label className={pickerStyles.field}>Historyczny koszt jednostki · {currency || 'waluta kosztu'}
@@ -821,7 +821,7 @@ function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holdi
         </div>
         <div className={pickerStyles.columns}>
           <label className={pickerStyles.field}>{buy ? 'Kupuję jednostki' : 'Sprzedaję jednostki'}
-            <input name="quantity" type="number" inputMode="decimal" min="0.00000001" step="any" required value={quantity} onChange={event => setQuantity(event.target.value)}
+            <input name="quantity" type="number" inputMode="decimal" min={Number.MIN_VALUE} step="any" required value={quantity} onChange={event => setQuantity(event.target.value)}
               aria-describedby={isTooMuch ? 'trade-error' : 'trade-available'} aria-invalid={isTooMuch || undefined} />
           </label>
           <label className={pickerStyles.field}>Cena z transakcji · {currency}

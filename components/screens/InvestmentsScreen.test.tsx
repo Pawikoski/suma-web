@@ -153,6 +153,21 @@ describe('InvestmentsScreen', () => {
     expect(screen.queryByText('Posiadana pozycja bez potwierdzonego notowania')).not.toBeInTheDocument();
   });
 
+  it('keeps an entered historical cost in its currency when changing the destination account', async () => {
+    const user = userEvent.setup();
+    mockPortfolioData({ accounts: [account, { ...account, id: 'euro-account', currency: 'EUR', name: 'Broker EUR' }] });
+    render(<InvestmentsScreen />);
+
+    await user.click(screen.getByRole('button', { name: 'Dodaj inwestycję' }));
+    await user.click(screen.getByRole('button', { name: /^Broker\s*PLN/ }));
+    await user.click(screen.getByRole('button', { name: 'Wpisz instrument ręcznie' }));
+    await user.type(screen.getByLabelText(/Historyczny koszt jednostki/), '105');
+    await user.click(screen.getByRole('button', { name: 'Zmień rachunek' }));
+    await user.click(screen.getByRole('button', { name: /^Broker EUR/ }));
+    expect(screen.getByLabelText('Waluta kosztu')).toHaveValue('PLN');
+    expect(screen.getByLabelText(/Historyczny koszt jednostki/)).toHaveValue(105);
+  });
+
   it('starts with owned positions without a search request and separates selection from financial fields', async () => {
     const user = userEvent.setup();
     render(<InvestmentsScreen />);
