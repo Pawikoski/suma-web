@@ -51,6 +51,11 @@ export interface Category {
 }
 
 export interface Transaction {
+  refuelling?: {
+    vehicle: string | null;
+    odometerKm: number;
+    fuelCost: number;
+  };
   id: string;
   date: string;
   dateTime: string;

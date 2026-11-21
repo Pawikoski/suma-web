@@ -105,13 +105,13 @@ export function TxDetailPanel({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div style={{ fontSize: 18, fontWeight: 700, color: T.dark }}>Szczegóły</div>
         <div style={{ display: 'flex', gap: 8 }}>
-          <button
+          {!tx.refuelling && <button
             aria-label={isEditing ? 'Anuluj edycję' : 'Edytuj transakcję'}
             onClick={() => setIsEditing(value => !value)}
             style={{ color: isEditing ? T.expense : T.accent, padding: 4, border: 'none', background: 'none', cursor: 'pointer' }}
           >
             {isEditing ? <X size={18} /> : <Pencil size={18} />}
-          </button>
+          </button>}
           <button aria-label="Zamknij szczegóły" onClick={onClose} style={{ color: T.muted, padding: 4, border: 'none', background: 'none', cursor: 'pointer' }}>
             <X size={18} />
           </button>
@@ -129,6 +129,13 @@ export function TxDetailPanel({
         <div style={{ fontSize: 15, color: T.muted, marginTop: 4 }}>{tx.cat}</div>
       </Card>
 
+      {tx.refuelling && <Card style={{ padding: 16 }}>
+        <div style={{ fontWeight: 700, color: T.dark }}>Tankowanie</div>
+        {tx.refuelling.vehicle && <div>{tx.refuelling.vehicle}</div>}
+        <div>{new Intl.NumberFormat('pl-PL').format(tx.refuelling.odometerKm)} km</div>
+        <div>Koszt paliwa <PrivacyAmount amount={tx.refuelling.fuelCost} currency={tx.currency} /></div>
+        <div style={{ color: T.muted, fontSize: 13 }}>Edytuj w aplikacji mobilnej.</div>
+      </Card>}
       {isMissingDestination && <div role="status" style={{ color: T.muted, fontSize: 13 }}>
         Historyczny przelew bez konta docelowego. Obciąża konto źródłowe i synchronizuje się w całości. Możesz zachować ten zapis lub uzupełnić cel.
       </div>}

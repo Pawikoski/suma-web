@@ -154,6 +154,7 @@ export function mapSyncData(data: SyncServerChanges, yearMonth: string, preferre
     photosByTx.set(photo.transaction_id, arr);
   }
 
+  const vehiclesById = new Map((data.vehicles ?? []).filter(vehicle => !vehicle.deleted_at).map(vehicle => [vehicle.id, vehicle]));
   const allTransactions: Transaction[] = data.transactions
     .filter(t => !t.deleted_at)
     .sort((a, b) => b.date_time.localeCompare(a.date_time))
@@ -168,6 +169,11 @@ export function mapSyncData(data: SyncServerChanges, yearMonth: string, preferre
 
       return {
         id: t.id,
+        refuelling: t.refuel_vehicle_id && t.refuel_odometer_km != null ? {
+          vehicle: vehiclesById.get(t.refuel_vehicle_id)?.name ?? null,
+          odometerKm: t.refuel_odometer_km,
+          fuelCost: splits.reduce((total, split) => split.refuel ? total + Number(split.amount) : total, 0),
+        } : undefined,
         date: t.date_time.slice(0, 10),
         dateTime: t.date_time,
         cat: (cat ? categoryDisplayName(cat) : null) ?? (t.type === 'TRANSFER' ? 'Transfer' : 'Inne'),

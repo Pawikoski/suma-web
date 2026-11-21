@@ -29,7 +29,11 @@ export type SyncCategory = ParsedSyncResponse['server_changes']['categories'][nu
 
 export type SyncTransaction = ParsedSyncResponse['server_changes']['transactions'][number];
 
+export type SyncVehicle = ParsedSyncResponse['server_changes']['vehicles'][number];
+type SyncRefuelLine = NonNullable<ParsedSyncResponse['server_changes']['transaction_splits'][number]['refuel']>;
+
 export interface SyncTransactionSplit {
+  refuel?: SyncRefuelLine | null;
   id: string;
   transaction_id: string | null;
   category_id: string | null;
@@ -241,6 +245,7 @@ export interface SyncSettlementPayment {
 }
 
 export interface SyncServerChanges {
+  vehicles?: SyncVehicle[];
   accounts: SyncAccount[];
   account_budgets?: SyncAccountBudget[];
   categories: SyncCategory[];
