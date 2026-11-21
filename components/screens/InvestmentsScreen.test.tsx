@@ -139,18 +139,31 @@ describe('InvestmentsScreen', () => {
     mockPortfolioData();
   });
 
+  it('asks for a destination when all accounts are shown and two portfolios are available', async () => {
+    const user = userEvent.setup();
+    mockPortfolioData({ accounts: [account, { ...account, id: 'euro-account', currency: 'EUR', name: 'Broker EUR' }] });
+    render(<InvestmentsScreen />);
+
+    await user.click(screen.getByRole('button', { name: 'Dodaj inwestycję' }));
+    expect(screen.getByRole('dialog', { name: 'Gdzie dodać inwestycję?' })).toBeVisible();
+    expect(screen.queryByLabelText('Szukaj aktywów')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Broker EUR/ }));
+    expect(screen.getByRole('dialog', { name: 'Wybierz aktywo' })).toHaveTextContent('Broker EUR · EUR');
+    expect(screen.queryByText('Posiadana pozycja bez potwierdzonego notowania')).not.toBeInTheDocument();
+  });
+
   it('starts with owned positions without a search request and separates selection from financial fields', async () => {
     const user = userEvent.setup();
     render(<InvestmentsScreen />);
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
     expect(screen.getByRole('dialog', { name: 'Wybierz aktywo' })).toBeVisible();
     expect(screen.getByText('Ostatnio wybrane i posiadane')).toBeVisible();
     expect(screen.getByText('Posiadana pozycja bez potwierdzonego notowania')).toBeVisible();
-    expect(screen.queryByLabelText('Ilość')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Łącznie posiadam')).not.toBeInTheDocument();
     expect(mockedSearch).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: /Apple/ }));
-    expect(screen.getByLabelText('Ilość')).toHaveValue(null);
-    expect(screen.getByLabelText('Cena jednostki')).toHaveValue(null);
+    expect(screen.getByLabelText(/Łącznie posiadam|Dodaję jednostki do stanu/)).toHaveValue(null);
+    expect(screen.getByLabelText(/Historyczny koszt jednostki/)).toHaveValue(null);
   });
 
   it('retains confirmed recent choices across reopening and supports selection during an API outage', async () => {
@@ -160,11 +173,11 @@ describe('InvestmentsScreen', () => {
       symbol:'VWCE.DE', name:'Vanguard saved', exchange:'Xetra', currency:'EUR', type:'ETF' };
     mockedSearch.mockResolvedValueOnce([item]);
     render(<InvestmentsScreen />);
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
     await user.type(screen.getByLabelText('Szukaj aktywów'), 'VWCE');
     await user.click(await screen.findByRole('button', { name: /Vanguard saved/ }));
     await user.click(screen.getByRole('button', { name:'Zamknij' }));
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
     expect(await screen.findByRole('button', { name: /Vanguard saved/ })).toBeVisible();
     expect(mockedSearch).toHaveBeenCalledTimes(1);
     mockedSearch.mockRejectedValueOnce(new Error('offline'));
@@ -173,7 +186,7 @@ describe('InvestmentsScreen', () => {
     expect(screen.getByRole('button', { name:'Spróbuj ponownie' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: /Vanguard saved/ }));
     expect(screen.getByText('VWCE.DE · Xetra · EUR')).toBeVisible();
-    expect(screen.getByLabelText('Cena jednostki')).toHaveValue(null);
+    expect(screen.getByLabelText(/Historyczny koszt jednostki/)).toHaveValue(null);
   });
 
   it('never flashes the previous profile choices when the authenticated profile changes', async () => {
@@ -183,7 +196,7 @@ describe('InvestmentsScreen', () => {
     const user = userEvent.setup();
     mockPortfolioData({ investmentHoldings: [] });
     const view = render(<InvestmentsScreen />);
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
     await screen.findByRole('button', { name: /Profile one choice/ });
     fxState.userId = 'profile-two';
     view.rerender(<InvestmentsScreen />);
@@ -199,7 +212,7 @@ describe('InvestmentsScreen', () => {
       { symbol:'VWCE.DE',name:'Current Vanguard',exchange:'Xetra',currency:'EUR',type:'ETF' },
     ]);
     render(<InvestmentsScreen />);
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
     await user.type(screen.getByLabelText('Szukaj aktywów'), 'AAPL');
     await waitFor(() => expect(mockedSearch).toHaveBeenCalledWith({ query:'AAPL',investmentType:'ALL' }));
     await user.clear(screen.getByLabelText('Szukaj aktywów'));
@@ -279,13 +292,13 @@ describe('InvestmentsScreen', () => {
     render(<InvestmentsScreen />);
 
     await user.click(screen.getByRole('button', { name: 'Kup' }));
-    await user.clear(screen.getByLabelText('Ilość operacji'));
-    await user.type(screen.getByLabelText('Ilość operacji'), '2');
-    expect(screen.getByLabelText('Cena operacji')).toHaveValue(null);
-    await user.type(screen.getByLabelText('Cena operacji'), '100');
+    await user.clear(screen.getByLabelText('Kupuję jednostki'));
+    await user.type(screen.getByLabelText('Kupuję jednostki'), '2');
+    expect(screen.getByLabelText('Cena z transakcji · PLN')).toHaveValue(null);
+    await user.type(screen.getByLabelText('Cena z transakcji · PLN'), '100');
 
-    expect(screen.getByText('Brak wystarczających wolnych środków na tym koncie.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Zapisz kupno' })).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Brakuje 100,00 zł');
+    expect(screen.getByRole('button', { name: 'Zapisz zakup' })).toBeDisabled();
   });
 
   it('explains that opening a holding does not spend free cash', async () => {
@@ -293,11 +306,11 @@ describe('InvestmentsScreen', () => {
     mockPortfolioData({ investmentHoldings: [] });
     render(<InvestmentsScreen />);
 
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
 
-    expect(screen.queryByLabelText('Ilość')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Łącznie posiadam')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Wpisz instrument ręcznie' }));
-    expect(screen.getByText(/nie zmieni wolnych środków konta/i)).toBeVisible();
+    expect(screen.getByText('Bez zmian')).toBeVisible();
   });
 
   it('searches instruments while typing and fills the position from the picked one', async () => {
@@ -309,16 +322,16 @@ describe('InvestmentsScreen', () => {
     mockedFetchQuotes.mockResolvedValue({ 'market:IWDA.L': { price: 150, currency: 'USD' } });
     render(<InvestmentsScreen />);
 
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
     await user.type(screen.getByLabelText('Szukaj aktywów'), 'iwda');
     await user.click(await screen.findByRole('button', { name: /iShares Core MSCI World/ }));
 
     expect(screen.getByText('IWDA.L · London · USD')).toBeVisible();
-    expect(screen.getByLabelText('Typ inwestycji')).toHaveValue('ETF');
+    expect(screen.getByLabelText('Waluta kosztu')).toHaveValue('USD');
     // A current quote must not become a historical purchase cost.
-    expect(screen.getByLabelText('Cena jednostki')).toHaveValue(null);
-    await user.type(screen.getByLabelText('Cena jednostki'), '481.50');
-    expect(screen.getByLabelText('Cena jednostki')).toHaveValue(481.5);
+    expect(screen.getByLabelText(/Historyczny koszt jednostki/)).toHaveValue(null);
+    await user.type(screen.getByLabelText(/Historyczny koszt jednostki/), '481.50');
+    expect(screen.getByLabelText(/Historyczny koszt jednostki/)).toHaveValue(481.5);
     expect(mockedSearch).toHaveBeenCalledWith({ query: 'iwda', investmentType: 'ALL' });
   });
 
@@ -337,12 +350,12 @@ describe('InvestmentsScreen', () => {
       quote: { price: '123.45', currency: 'USD', price_unit: 'USD', source: 'coingecko', price_kind: 'last',
         freshness: asOf ? 'delayed' : 'unknown', as_of: asOf, fetched_at: '2026-11-11T02:41:00Z' } }]);
     render(<InvestmentsScreen />);
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
     await user.type(screen.getByLabelText('Szukaj aktywów'), 'bitcoin');
     expect(await screen.findByText(asOf ? /Notowanie · .*CoinGecko/ : /Pobrano · .*Data notowania nieznana/)).toBeVisible();
     expect(screen.queryByText(/Zamknięcie/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Bitcoin/ }));
-    expect(screen.getByLabelText('Cena jednostki')).toHaveValue(null);
+    expect(screen.getByLabelText(/Historyczny koszt jednostki/)).toHaveValue(null);
   });
 
   it('keeps a typo query visible and labels a similar-name suggestion before selection', async () => {
@@ -351,7 +364,7 @@ describe('InvestmentsScreen', () => {
     mockedSearch.mockResolvedValue([{ symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', currency: 'USD', type: 'EQUITY',
       matchReason: 'similar_name' }]);
     render(<InvestmentsScreen />);
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
     await user.type(screen.getByLabelText('Szukaj aktywów'), 'Aplpe');
     expect(await screen.findByText('Podobna nazwa — sprawdź, czy to właściwe aktywo')).toBeVisible();
     expect(screen.getByLabelText('Szukaj aktywów')).toHaveValue('Aplpe');
@@ -367,7 +380,7 @@ describe('InvestmentsScreen', () => {
       { symbol: 'VWCE.DE', name: 'Vanguard All-World', exchange: 'Xetra', currency: 'EUR', type: 'ETF' },
     ]);
     render(<InvestmentsScreen />);
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
     await user.type(screen.getByLabelText('Szukaj aktywów'), 'VWCE');
     await user.click(await screen.findByRole('button', { name: 'Spróbuj ponownie' }));
     await user.click(await screen.findByRole('button', { name: /Vanguard All-World/ }));
@@ -386,7 +399,7 @@ describe('InvestmentsScreen', () => {
       { instrumentId: 'same-share-class', symbol: 'VWCE.AS', name: 'Vanguard All-World', exchange: 'Amsterdam', currency: 'EUR', type: 'ETF' },
     ]);
     render(<InvestmentsScreen />);
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
     await user.type(screen.getByLabelText('Szukaj aktywów'), 'VWCE');
     await screen.findByRole('button', { name: /Xetra/ });
     expect(screen.getAllByText('Vanguard All-World')).toHaveLength(1);
@@ -402,7 +415,7 @@ describe('InvestmentsScreen', () => {
     mockedSearch.mockResolvedValue([{ symbol: 'VWCE.DE', name: 'Vanguard All-World', exchange: 'Xetra', currency: 'EUR', type: 'ETF' }]);
     vi.mocked(discoverInstrumentsAction).mockRejectedValueOnce(new Error('Provider unavailable'));
     render(<InvestmentsScreen />);
-    await user.click(screen.getAllByRole('button', { name: 'Dodaj pozycję' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
     await user.type(screen.getByLabelText('Szukaj aktywów'), 'VWCE');
     await screen.findByRole('button', { name: /Vanguard All-World/ });
     expect(discoverInstrumentsAction).not.toHaveBeenCalled();

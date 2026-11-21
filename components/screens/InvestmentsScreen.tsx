@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { ArrowDownCircle, ArrowUpCircle, BriefcaseBusiness, Coins, LineChart, Pencil, Plus, Save, ShoppingCart, Trash2, X } from 'lucide-react';
+import { ArrowDownCircle, ArrowUpCircle, ArrowRight, BriefcaseBusiness, Coins, LineChart, Pencil, Plus, ShoppingCart, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   createInvestmentHoldingAction,
@@ -94,7 +94,7 @@ function InstrumentResults({ suggestions, onChoose, enabled }: { suggestions: In
   );
   return <div ref={resultsRef} style={{ display: 'grid', gap: 10 }}>
     {[...groups].map(([id, items]) => <section key={id} aria-label={items[0].name}
-      style={{ border: `1px solid ${T.border}`, borderRadius: 14, padding: '14px 16px' }}>
+      className={pickerStyles.result}>
       <strong style={{ display: 'block', color: T.dark, lineHeight: 1.45 }}>{items[0].name}</strong>
       {items[0].matchReason === 'local_unconfirmed' && <small style={{ display: 'block', color: T.muted }}>Posiadana pozycja bez potwierdzonego notowania</small>}
       {items[0].matchReason === 'similar_name' && <small style={{ color: T.muted }}>Podobna nazwa — sprawdź, czy to właściwe aktywo</small>}
@@ -193,8 +193,8 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
           <div style={{ color: T.dark, fontSize: 24, fontWeight: 850 }}>Pozycje i operacje</div>
         </div>
         {investmentAccounts.length > 0 && (
-          <button aria-label="Dodaj pozycję" onClick={() => setIsCreateOpen(true)} style={primaryButtonStyle}>
-            <Plus size={16} color="white" /> Dodaj pozycję
+          <button onClick={() => setIsCreateOpen(true)} style={primaryButtonStyle}>
+            <Plus size={16} color="white" /> Dodaj inwestycję
           </button>
         )}
       </div>
@@ -476,7 +476,7 @@ function HoldingFormModal({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const [accountId, setAccountId] = useState<string>(holding?.accountId ?? initialAccountId ?? accounts[0]?.id ?? '');
+  const [accountId, setAccountId] = useState<string>(holding?.accountId ?? initialAccountId ?? (accounts.length === 1 ? accounts[0].id : ''));
   const [symbol, setSymbol] = useState(holding?.symbol ?? '');
   const [name, setName] = useState(holding?.name ?? '');
   const [investmentType, setInvestmentType] = useState<InvestmentType>(holding?.investmentType ?? 'STOCK');
@@ -495,7 +495,12 @@ function HoldingFormModal({
   const [searchPartial, setSearchPartial] = useState(false);
   const [manualEntry, setManualEntry] = useState(Boolean(holding));
   const [chosenInstrument, setChosenInstrument] = useState<InstrumentSuggestion | null>(null);
-  const [priceNote, setPriceNote] = useState('');
+  const [formError, setFormError] = useState('');
+  const [confirmedMatch, setConfirmedMatch] = useState<string | null>(null);
+  const account = accounts.find(item => item.id === accountId);
+  const choosingAccount = !account && !holding;
+  const matchingHolding = !holding && holdings.find(item => item.accountId === accountId &&
+    item.investmentType === investmentType && item.symbol.toUpperCase() === symbol.trim().toUpperCase());
   const selecting = !holding && !manualEntry && !chosenInstrument;
   const local = !searchQuery.trim() || searchState === 'failed';
   const owned = useMemo(() => ownedInstruments(holdings.filter(item => item.accountId === accountId), quotes), [holdings, accountId, quotes]);
@@ -504,7 +509,7 @@ function HoldingFormModal({
   // Search runs for a new position only, after the user stopped typing; picking a suggestion
   // clears the list so the picked symbol does not search again.
   useEffect(() => {
-    if (holding || manualEntry || chosenInstrument) return;
+    if (choosingAccount || holding || manualEntry || chosenInstrument) return;
     const query = searchQuery.trim();
     let cancelled = false;
     if (query.length < 1) return;
@@ -516,7 +521,7 @@ function HoldingFormModal({
         .catch(() => { if (!cancelled) setSearchState('failed'); });
     }, 350);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [holding, searchQuery, searchKind, searchAttempt, searchScope, manualEntry, chosenInstrument, remember]);
+  }, [choosingAccount, holding, searchQuery, searchKind, searchAttempt, searchScope, manualEntry, chosenInstrument, remember]);
 
   const pickSuggestion = (suggestion: InstrumentSuggestion) => {
     remember([suggestion], true);
@@ -532,15 +537,17 @@ function HoldingFormModal({
     setSearchState('idle');
     setSearchPartial(false);
     setUnitPrice('');
-    setPriceNote('Wpisz historyczny koszt jednostki w wybranej walucie. Bieżąca cena nie jest kosztem zakupu.');
+    setCurrency(fallbackCurrency(suggestion.currency, account?.currency, baseCurrency));
   };
   const quantityValue = Number(quantity);
   const unitPriceValue = Number(unitPrice);
   const costBasisKnown = unitPrice.trim() !== '';
   const openingValue = Number.isFinite(quantityValue) && Number.isFinite(unitPriceValue) ? quantityValue * unitPriceValue : 0;
-  const canSubmit = Boolean(accountId && symbol.trim() && name.trim() && Number.isFinite(quantityValue) && quantityValue > 0 && (!costBasisKnown || (Number.isFinite(unitPriceValue) && unitPriceValue >= 0)));
+  const canSubmit = Boolean(accountId && symbol.trim() && name.trim() && Number.isFinite(quantityValue) && quantityValue > 0 && (!costBasisKnown || (Number.isFinite(unitPriceValue) && unitPriceValue >= 0)) && (!matchingHolding || confirmedMatch === matchingHolding.id));
 
   const submit = () => {
+    if (!canSubmit || isPending) return;
+    setFormError('');
     startTransition(async () => {
       const payload = {
         id: holding?.id,
@@ -565,7 +572,7 @@ function HoldingFormModal({
         : await createInvestmentHoldingAction(payload);
 
       if (!result.ok) {
-        toast.error(result.message);
+        setFormError(result.message);
         return;
       }
 
@@ -576,12 +583,12 @@ function HoldingFormModal({
   };
 
   const remove = () => {
-    if (!holding || !window.confirm('Usunąć pozycję razem z historią operacji?')) return;
+    if (!holding || !window.confirm(`Usunąć pozycję ${holding.symbol} razem z historią operacji?`)) return;
 
     startTransition(async () => {
       const result = await deleteInvestmentHoldingAction(holding.id);
       if (!result.ok) {
-        toast.error(result.message);
+        setFormError(result.message);
         return;
       }
 
@@ -591,46 +598,71 @@ function HoldingFormModal({
     });
   };
 
+  if (choosingAccount) return (
+    <ModalShell title="Gdzie dodać inwestycję?" onClose={onClose}>
+      <div className={pickerStyles.form}>
+        {accounts.map(item => <button key={item.id} type="button" className={pickerStyles.accountChoice} onClick={() => {
+          setAccountId(item.id);
+          if (!chosenInstrument) setCurrency(item.currency);
+        }}>
+          <span className={pickerStyles.mark}><BriefcaseBusiness size={17} /></span>
+          <span><strong>{item.name}</strong><small>{item.currency} · <PrivacyAmount amount={item.balance} currency={item.currency} /> wolnych środków</small></span>
+          <ArrowRight size={16} aria-hidden="true" />
+        </button>)}
+      </div>
+    </ModalShell>
+  );
+
   return (
-    <ModalShell title={holding ? 'Edycja pozycji' : selecting ? 'Wybierz aktywo' : 'Nowa pozycja'} onClose={onClose} selection={selecting}>
-      <div style={{ display: 'grid', gap: 12 }}>
-        <select aria-label="Konto inwestycyjne" value={accountId} onChange={event => {
-          const nextAccountId = event.target.value;
-          setAccountId(nextAccountId);
-          setUnitPrice('');
-          setCurrency(accounts.find(account => account.id === nextAccountId)?.currency ?? currency);
-        }} style={inputStyle}>
-          {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
-        </select>
+    <ModalShell title={holding ? 'Skoryguj stan' : selecting ? 'Wybierz aktywo' : manualEntry ? 'Instrument ręczny' : 'Zapisz posiadane jednostki'}
+      subtitle={account ? `${account.name} · ${account.currency}` : undefined} onClose={onClose} selection={selecting} busy={isPending}>
+      <form method="post" className={pickerStyles.form} onSubmit={event => { event.preventDefault(); if (!selecting) submit(); }}>
+        {!holding && accounts.length > 1 && <button type="button" className={pickerStyles.link} onClick={() => {
+          setConfirmedMatch(null);
+          setAccountId('');
+        }}>Zmień rachunek</button>}
+        {holding && accounts.length > 1 && <label className={pickerStyles.field}>Rachunek inwestycyjny
+          <select name="account" value={accountId} onChange={event => setAccountId(event.target.value)}>
+            {accounts.map(item => <option key={item.id} value={item.id}>{item.name} · {item.currency}</option>)}
+          </select>
+        </label>}
         {!holding && !manualEntry && !chosenInstrument && (
-          <label style={{ display: 'grid', gap: 8, color: T.mid, fontSize: 13 }}>
-            Znajdź instrument
-            <input aria-label="Szukaj aktywów" placeholder="Nazwa, ticker lub ISIN" value={searchQuery}
+          <label className={pickerStyles.field}>
+            Szukaj aktywów
+            <input type="search" name="search" enterKeyHint="search" placeholder="Nazwa, ticker lub ISIN" value={searchQuery}
               autoFocus onChange={event => {
                 setSearchQuery(event.target.value); setSuggestions([]);
                 setSearchScope('local'); setSearchPartial(false);
                 setSearchState(event.target.value.trim() ? 'loading' : 'idle');
-              }} style={inputStyle} />
+              }} />
           </label>
         )}
-        {chosenInstrument && <div style={{ padding: 16, background: T.bg, borderRadius: 12 }}>
+        {chosenInstrument && <div className={pickerStyles.instrument}>
+          <span className={pickerStyles.mark} aria-hidden="true">{chosenInstrument.symbol.slice(0, 1)}</span>
+          <div>
           <strong style={{ display: 'block', color: T.dark }}>{chosenInstrument.name}</strong>
           <div style={{ color: T.muted, fontSize: 13, marginTop: 6 }}>
             {[chosenInstrument.symbol, chosenInstrument.exchange, chosenInstrument.currency].filter(Boolean).join(' · ')}
           </div>
           <button type="button" style={{ ...secondaryButtonStyle, marginTop: 12 }} onClick={() => {
-            setChosenInstrument(null); setSearchQuery(''); setSymbol(''); setName(''); setUnitPrice(''); setPriceNote(''); setSearchScope('local'); setSearchPartial(false);
+            setChosenInstrument(null); setSearchQuery(''); setSymbol(''); setName(''); setUnitPrice(''); setConfirmedMatch(null); setSearchScope('local'); setSearchPartial(false);
           }}>Zmień instrument</button>
-        </div>}
-        {(manualEntry || holding) && <div style={{ display: 'grid', gridTemplateColumns: 'minmax(80px, 1fr) minmax(0, 2fr)', gap: 10 }}>
-          <input aria-label="Symbol" placeholder="Symbol" value={symbol} onChange={event => setSymbol(event.target.value.toUpperCase())} style={inputStyle} />
-          <input aria-label="Nazwa inwestycji" placeholder="Nazwa" value={name} onChange={event => setName(event.target.value)} style={inputStyle} />
-        </div>}
+        </div></div>}
         {selecting && <>
-        <div role="group" aria-label="Rodzaj aktywów" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {([['ALL','Wszystkie'],['ETF','ETF-y'],['STOCK','Akcje'],['CRYPTO','Krypto']] as const).map(([kind,label]) => <button key={kind} type="button" aria-pressed={searchKind === kind} style={chipStyle(searchKind === kind)} onClick={() => {
-            setSearchKind(kind); setSuggestions([]); setSearchScope('local'); setSearchPartial(false); setSearchState(searchQuery.trim() ? 'loading' : 'idle');
-          }}>{label}</button>)}
+        <div className={pickerStyles.searchActions}>
+          <label className={pickerStyles.field}>Typ aktywów
+            <select name="search-type" value={searchKind} onChange={event => {
+              setSearchKind(event.target.value as InvestmentSearchKind); setSuggestions([]); setSearchScope('local');
+              setSearchPartial(false); setSearchState(searchQuery.trim() ? 'loading' : 'idle');
+            }}>
+              <option value="ALL">Wszystkie</option><option value="ETF">ETF-y</option>
+              <option value="STOCK">Akcje</option><option value="CRYPTO">Krypto</option>
+            </select>
+          </label>
+          <button type="button" className={pickerStyles.link} onClick={() => {
+            setSymbol(searchQuery.trim().slice(0, 64).toUpperCase());
+            setManualEntry(true);
+          }}>Wpisz instrument ręcznie</button>
         </div>
         {searchState === 'loading' && <div role="status">{searchScope === 'external' ? 'Sprawdzam źródła zewnętrzne…' : 'Szukam w katalogu…'}</div>}
         {searchState === 'failed' && <div role="alert">{searchScope === 'external' ? 'Nie udało się poszerzyć wyszukiwania. Dotychczasowe wyniki są nadal dostępne.' : 'Nie udało się wyszukać aktywów.'}
@@ -648,39 +680,48 @@ function HoldingFormModal({
             setSearchScope('external'); setSearchAttempt(value => value + 1); setSearchState('loading'); setSearchPartial(false);
           }}>Szukaj poza katalogiem</button>}
         </>}
-        {!holding && !chosenInstrument && <button type="button" style={secondaryButtonStyle} onClick={() => {
-          setManualEntry(value => !value); setSuggestions([]); setSearchState('idle'); setSearchQuery(''); setSearchScope('local'); setSearchPartial(false);
-        }}>{manualEntry ? 'Wróć do wyszukiwarki' : 'Wpisz instrument ręcznie'}</button>}
+        {manualEntry && !holding && <button type="button" className={pickerStyles.link} onClick={() => setManualEntry(false)}>Wróć do wyszukiwarki</button>}
         {!selecting && <>
-        {priceNote && <div style={{ color: T.muted, fontSize: 12 }}>{priceNote}</div>}
-        <select aria-label="Typ inwestycji" value={investmentType} disabled={Boolean(chosenInstrument)} onChange={event => { setInvestmentType(event.target.value as InvestmentType); setSuggestions([]); setSearchScope('local'); setSearchPartial(false); if (searchQuery.trim() && !chosenInstrument && !manualEntry) setSearchState('loading'); }} style={inputStyle}>
-          {Object.entries(TYPE_META).map(([type, meta]) => <option key={type} value={type}>{meta.label}</option>)}
-        </select>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 92px', gap: 10 }}>
-          <input aria-label="Ilość" autoFocus={Boolean(chosenInstrument)} type="number" min="0" step="0.00000001" placeholder="Ilość" value={quantity} onChange={event => setQuantity(event.target.value)} style={inputStyle} />
-          <input aria-label="Cena jednostki" type="number" min="0" step="any" placeholder="Koszt (opcjonalnie)" value={unitPrice} onChange={event => setUnitPrice(event.target.value)} style={inputStyle} />
-          <input aria-label="Waluta" value={currency} onChange={event => { setCurrency(event.target.value.toUpperCase()); setUnitPrice(''); }} style={inputStyle} />
-        </div>
-        <div style={{ padding: 12, borderRadius: 12, background: T.bg, color: T.mid, fontSize: 12, lineHeight: 1.45 }}>
-          {!costBasisKnown && <div style={{ marginBottom: 6 }}>Koszt nieznany — pokażemy wartość rynkową bez wyniku inwestycji. Możesz uzupełnić koszt później.</div>}
-          {holding ? 'Edycja zmienia aktualny stan pozycji bez dopisywania nowej operacji.' : 'Koszt otwarcia zapisze pozycję i historię początkową, ale nie zmieni wolnych środków konta.'}
-          {!holding && openingValue > 0 && (
-            <span> Wartość początkowa: <PrivacyAmount amount={openingValue} currency={currency} style={{ fontWeight: 850 }} />.</span>
-          )}
-        </div>
-        <input aria-label="Notatka inwestycji" placeholder="Notatka" value={notes} onChange={event => setNotes(event.target.value)} style={inputStyle} />
-        <div style={{ display: 'flex', gap: 10 }}>
-          <button onClick={submit} disabled={!canSubmit || isPending} style={{ ...primaryButtonStyle, flex: 1, height: 42, opacity: !canSubmit || isPending ? 0.55 : 1 }}>
-            <Save size={16} color="white" /> {isPending ? 'Zapisywanie...' : 'Zapisz pozycję'}
-          </button>
-          {holding && (
-            <button aria-label="Usuń pozycję" onClick={remove} disabled={isPending} style={{ ...iconButtonStyle, width: 42, height: 42, color: T.expense, background: T.expenseSoft, opacity: isPending ? 0.55 : 1 }}>
-              <Trash2 size={16} />
-            </button>
-          )}
-        </div>
+          {(manualEntry || holding) && <div className={pickerStyles.columns}>
+            <label className={pickerStyles.field}>Symbol<input name="symbol" required maxLength={64} value={symbol} onChange={event => { setSymbol(event.target.value.toUpperCase()); setConfirmedMatch(null); }} /></label>
+            <label className={pickerStyles.field}>Nazwa inwestycji<input name="name" required maxLength={160} value={name} onChange={event => setName(event.target.value)} /></label>
+          </div>}
+          {!chosenInstrument && <label className={pickerStyles.field}>Typ inwestycji
+            <select name="investment-type" value={investmentType} onChange={event => { setInvestmentType(event.target.value as InvestmentType); setConfirmedMatch(null); }}>
+              {Object.entries(TYPE_META).map(([type, meta]) => <option key={type} value={type}>{meta.label}</option>)}
+            </select>
+          </label>}
+          <label className={pickerStyles.field}>{matchingHolding ? 'Dodaję jednostki do stanu' : 'Łącznie posiadam'}
+            <input name="quantity" autoFocus={Boolean(chosenInstrument)} type="number" inputMode="decimal" required min="0.00000001" step="any" value={quantity} onChange={event => setQuantity(event.target.value)} />
+          </label>
+          <div className={pickerStyles.columns}>
+            <label className={pickerStyles.field}>Historyczny koszt jednostki · {currency || 'waluta kosztu'}
+              <input name="price" aria-describedby="holding-cost-hint" type="number" inputMode="decimal" min="0" step="any" value={unitPrice} onChange={event => setUnitPrice(event.target.value)} />
+            </label>
+            <label className={pickerStyles.field}>Waluta kosztu
+              <input name="currency" required minLength={3} maxLength={12} aria-describedby="holding-cost-hint" value={currency} onChange={event => { setCurrency(event.target.value.toUpperCase()); setUnitPrice(''); }} />
+            </label>
+          </div>
+          <p id="holding-cost-hint" className={pickerStyles.hint}>Podaj koszt z wyciągu. Zmiana waluty wymaga ponownego podania kosztu. Puste pole oznacza nieznany koszt.</p>
+          {matchingHolding && <label className={pickerStyles.confirm}>
+            <input name="confirm-match" type="checkbox" required checked={confirmedMatch === matchingHolding.id} onChange={event => setConfirmedMatch(event.target.checked ? matchingHolding.id : null)} />
+            Dodam te jednostki do istniejącej pozycji {matchingHolding.symbol}.
+          </label>}
+          <dl className={pickerStyles.summary}>
+            {matchingHolding && <SummaryRow label="Liczba jednostek po zapisie"><PrivateQuantity value={matchingHolding.quantity + quantityValue} /></SummaryRow>}
+            <SummaryRow label={matchingHolding ? 'Koszt dodawanych jednostek' : 'Łączny koszt'}>{costBasisKnown && Number.isFinite(openingValue) ? <PrivacyAmount amount={openingValue} currency={currency} /> : 'Koszt nieznany'}</SummaryRow>
+            <SummaryRow label="Wpływ na wolne środki">Bez zmian</SummaryRow>
+          </dl>
+          <details className={pickerStyles.details}><summary>Notatka opcjonalna</summary>
+            <label className={pickerStyles.field}>Notatka inwestycji<input name="notes" maxLength={500} value={notes} onChange={event => setNotes(event.target.value)} /></label>
+          </details>
+          {formError && <p role="alert" className={pickerStyles.warning}>{formError}</p>}
+          <div className={pickerStyles.footer}>
+            <button type="submit" className={pickerStyles.primary} disabled={isPending}>{isPending ? 'Zapisywanie…' : holding ? 'Zapisz korektę' : 'Zapisz stan'}</button>
+            {holding && <button type="button" aria-label="Usuń pozycję" className={pickerStyles.close} onClick={remove} disabled={isPending}><Trash2 size={18} /></button>}
+          </div>
         </>}
-      </div>
+      </form>
     </ModalShell>
   );
 }
@@ -688,7 +729,7 @@ function HoldingFormModal({
 function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holding: InvestmentHolding; account: Account | null; type: 'BUY' | 'SELL'; suggestedPrice?: number; onClose: () => void }) {
   const router = useRouter();
   const [quantity, setQuantity] = useState('');
-  const [unitPrice, setUnitPrice] = useState(suggestedPrice !== undefined ? String(Number(suggestedPrice.toFixed(8))) : '');
+  const [unitPrice, setUnitPrice] = useState('');
   const [notes, setNotes] = useState('');
   const [isPending, startTransition] = useTransition();
   const quantityValue = Number(quantity);
@@ -698,9 +739,14 @@ function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holdi
   const isTooMuch = type === 'SELL' && quantityValue > holding.quantity;
   const isInsufficientCash = type === 'BUY' && operationValue > freeCash + 0.000001;
   const canSubmit = Number.isFinite(quantityValue) && quantityValue > 0 && Number.isFinite(unitPriceValue) && unitPriceValue > 0 && !isTooMuch && !isInsufficientCash && Boolean(account);
-  const title = type === 'BUY' ? `Kup ${holding.symbol}` : `Sprzedaj ${holding.symbol}`;
+  const buy = type === 'BUY';
+  const currency = account?.currency ?? holding.currency;
+  const title = buy ? `Dokup ${holding.symbol}` : `Sprzedaj ${holding.symbol}`;
+  const [formError, setFormError] = useState('');
 
   const submit = () => {
+    if (!canSubmit || isPending) return;
+    setFormError('');
     startTransition(async () => {
       const result = await tradeInvestmentHoldingAction({
         holdingId: holding.id,
@@ -711,7 +757,7 @@ function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holdi
       });
 
       if (!result.ok) {
-        toast.error(result.message);
+        setFormError(result.message);
         return;
       }
 
@@ -722,51 +768,80 @@ function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holdi
   };
 
   return (
-    <ModalShell title={title} onClose={onClose}>
-      <div style={{ display: 'grid', gap: 12 }}>
-        <div style={{ padding: 12, borderRadius: 12, background: T.bg, color: T.mid, fontSize: 13 }}>
-          <div>Posiadasz <strong><PrivateQuantity value={holding.quantity} /></strong>. {holding.costBasisKnown === false ? 'Koszt zakupu nieznany.' : <>Średni koszt: <PrivacyAmount amount={holding.unitPrice} currency={holding.originalCostCurrency || holding.purchaseCurrency || holding.currency} style={{ fontWeight: 850 }} />.</>}</div>
-          <div style={{ marginTop: 6 }}>Wolne środki: <PrivacyAmount amount={freeCash} currency={account?.currency ?? holding.currency} style={{ fontWeight: 850 }} />. Wartość operacji: <PrivacyAmount amount={operationValue} currency={account?.currency ?? holding.currency} style={{ fontWeight: 850 }} />.</div>
+    <ModalShell title={title} subtitle={account ? `${account.name} · ${currency}` : undefined} onClose={onClose} busy={isPending}>
+      <form method="post" className={pickerStyles.form} onSubmit={event => { event.preventDefault(); submit(); }}>
+        <div className={pickerStyles.instrument}>
+          <span className={pickerStyles.mark} aria-hidden="true">{holding.symbol.slice(0, 1)}</span>
+          <div><strong>{holding.name}</strong><small>{holding.symbol} · {TYPE_META[holding.investmentType].label}</small></div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-          <input aria-label="Ilość operacji" type="number" min="0" step="0.00000001" placeholder="Ilość" value={quantity} onChange={event => setQuantity(event.target.value)} style={inputStyle} />
-          <input aria-label="Cena operacji" type="number" min="0" step="any" placeholder={`Cena w ${account?.currency ?? holding.currency}`} value={unitPrice} onChange={event => setUnitPrice(event.target.value)} style={inputStyle} />
+        <div className={pickerStyles.columns}>
+          <label className={pickerStyles.field}>{buy ? 'Kupuję jednostki' : 'Sprzedaję jednostki'}
+            <input name="quantity" type="number" inputMode="decimal" min="0.00000001" step="any" required value={quantity} onChange={event => setQuantity(event.target.value)}
+              aria-describedby={isTooMuch ? 'trade-error' : 'trade-available'} aria-invalid={isTooMuch || undefined} />
+          </label>
+          <label className={pickerStyles.field}>Cena z transakcji · {currency}
+            <input name="price" type="number" inputMode="decimal" min="0.00000001" step="any" required value={unitPrice} onChange={event => setUnitPrice(event.target.value)}
+              aria-describedby={isInsufficientCash ? 'trade-error' : suggestedPrice === undefined ? undefined : 'trade-quote'} aria-invalid={isInsufficientCash || undefined} />
+          </label>
         </div>
-        {!account && <div style={{ color: T.expense, fontSize: 12, fontWeight: 750 }}>Nie znaleziono aktywnego konta inwestycyjnego dla tej pozycji.</div>}
-        {isInsufficientCash && <div style={{ color: T.expense, fontSize: 12, fontWeight: 750 }}>Brak wystarczających wolnych środków na tym koncie.</div>}
-        {isTooMuch && <div style={{ color: T.expense, fontSize: 12, fontWeight: 750 }}>Nie możesz sprzedać więcej jednostek niż posiadasz.</div>}
-        <input aria-label="Notatka operacji" placeholder="Notatka" value={notes} onChange={event => setNotes(event.target.value)} style={inputStyle} />
-        <button onClick={submit} disabled={!canSubmit || isPending} style={{ ...primaryButtonStyle, height: 42, background: type === 'BUY' ? T.income : T.expense, opacity: !canSubmit || isPending ? 0.55 : 1 }}>
-          {type === 'BUY' ? <ShoppingCart size={16} color="white" /> : <ArrowUpCircle size={16} color="white" />}
-          {isPending ? 'Zapisywanie...' : type === 'BUY' ? 'Zapisz kupno' : 'Zapisz sprzedaż'}
-        </button>
-      </div>
+        <div id="trade-available" className={pickerStyles.hint}>
+          Posiadasz <PrivateQuantity value={holding.quantity} /> jedn.
+          {!buy && <button type="button" className={pickerStyles.link} onClick={() => setQuantity(String(holding.quantity))}>Wszystkie</button>}
+        </div>
+        {suggestedPrice !== undefined && <p id="trade-quote" className={pickerStyles.hint}>Cena rynkowa w walucie rachunku: <PrivacyAmount amount={suggestedPrice} currency={currency} />. Wpisz cenę z potwierdzenia brokera.</p>}
+        {!account && <p role="alert" className={pickerStyles.warning}>Nie znaleziono aktywnego rachunku dla tej pozycji.</p>}
+        <dl className={pickerStyles.summary}>
+          <SummaryRow label={buy ? 'Obciążenie rachunku' : 'Wpływ na rachunek'}><PrivacyAmount amount={operationValue} currency={currency} /></SummaryRow>
+          <SummaryRow label="Dostępne wolne środki"><PrivacyAmount amount={freeCash} currency={currency} /></SummaryRow>
+          {!isTooMuch && !isInsufficientCash && <>
+            <SummaryRow label="Wolne środki po zapisie"><PrivacyAmount amount={freeCash + (buy ? -operationValue : operationValue)} currency={currency} /></SummaryRow>
+            <SummaryRow label="Jednostki po zapisie"><PrivateQuantity value={holding.quantity + (buy ? quantityValue : -quantityValue)} /></SummaryRow>
+          </>}
+        </dl>
+        {isInsufficientCash && <p id="trade-error" role="alert" className={pickerStyles.warning}>Brakuje <PrivacyAmount amount={operationValue - freeCash} currency={currency} /> na tym rachunku.</p>}
+        {isTooMuch && <p id="trade-error" role="alert" className={pickerStyles.warning}>Możesz sprzedać najwyżej <PrivateQuantity value={holding.quantity} /> jedn.</p>}
+        <details className={pickerStyles.details}><summary>Notatka opcjonalna</summary>
+          <label className={pickerStyles.field}>Notatka operacji<input name="notes" maxLength={500} value={notes} onChange={event => setNotes(event.target.value)} /></label>
+        </details>
+        {formError && <p role="alert" className={pickerStyles.warning}>{formError}</p>}
+        <div className={pickerStyles.footer}>
+          <button type="submit" disabled={isPending || isTooMuch || isInsufficientCash || !account} className={pickerStyles.primary}>
+            {isPending ? 'Zapisywanie…' : buy ? 'Zapisz zakup' : 'Zapisz sprzedaż'}
+          </button>
+        </div>
+      </form>
     </ModalShell>
   );
 }
 
-function ModalShell({ title, onClose, children, selection = false }: { title: string; onClose: () => void; children: React.ReactNode; selection?: boolean }) {
+function SummaryRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return <div><dt>{label}</dt><dd>{children}</dd></div>;
+}
+
+function ModalShell({ title, subtitle, onClose, children, selection = false, busy = false }: {
+  title: string; subtitle?: string; onClose: () => void; children: React.ReactNode; selection?: boolean; busy?: boolean;
+}) {
   const [returnFocus] = useState(() => typeof document === 'undefined' ? null : document.activeElement);
   return (
-    <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}><Dialog.Portal>
-    <Dialog.Overlay style={{ position: 'fixed', inset: 0, zIndex: 209 }} />
-    <Dialog.Content asChild aria-describedby={undefined} onCloseAutoFocus={event => {
-      event.preventDefault(); if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus();
-    }}>
-    <div aria-label={title} className={selection ? pickerStyles.overlay : undefined} style={{
-      position: 'fixed', inset: 0, background: 'rgba(15,23,42,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 210, backdropFilter: 'blur(4px)', padding: selection ? undefined : 16,
-    }}>
-      <Card key={selection ? 'picker' : 'form'} className={selection ? pickerStyles.card : undefined} style={{ width: selection ? undefined : 500, borderRadius: selection ? undefined : T.radius, maxWidth: '100%', maxHeight: selection ? undefined : '90vh', overflowY: selection ? undefined : 'auto', padding: 0, boxShadow: '0 20px 60px rgba(0,0,0,.2)' }}>
-        <div className={selection ? pickerStyles.header : undefined} style={{ padding: '18px 20px', borderBottom: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Dialog.Title asChild><div style={{ fontWeight: 850, fontSize: 16, color: T.dark }}>{title}</div></Dialog.Title>
-          <button aria-label="Zamknij" onClick={onClose} style={{ color: T.muted, padding: 4, border: 'none', background: 'none', cursor: 'pointer' }}>
-            <X size={18} />
-          </button>
-        </div>
-        <div className={selection ? pickerStyles.body : undefined} style={{ padding: selection ? undefined : 20 }}>{children}</div>
-      </Card>
-    </div>
-    </Dialog.Content></Dialog.Portal></Dialog.Root>
+    <Dialog.Root open onOpenChange={open => { if (!open && !busy) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className={pickerStyles.overlay} />
+        <Dialog.Content className={`${pickerStyles.card} ${selection ? pickerStyles.picker : ''}`} aria-describedby={undefined}
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus();
+          }}>
+          <header className={pickerStyles.header}>
+            <div>
+              {subtitle && <p>{subtitle}</p>}
+              <Dialog.Title>{title}</Dialog.Title>
+            </div>
+            <Dialog.Close className={pickerStyles.close} disabled={busy} aria-label="Zamknij"><X size={20} /></Dialog.Close>
+          </header>
+          <div className={pickerStyles.body}>{children}</div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -810,16 +885,4 @@ const iconButtonStyle: React.CSSProperties = {
   display: 'grid',
   placeItems: 'center',
   cursor: 'pointer',
-};
-
-const inputStyle: React.CSSProperties = {
-  height: 40,
-  borderRadius: 10,
-  border: `1px solid ${T.border}`,
-  background: T.card,
-  color: T.dark,
-  padding: '0 12px',
-  fontSize: 13,
-  fontWeight: 750,
-  minWidth: 0,
 };
