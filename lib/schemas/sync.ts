@@ -43,6 +43,7 @@ export const syncAccountSchema = z.object({
 });
 
 export const syncCategorySchema = z.object({
+  is_fuel: z.boolean().optional(),
   ...syncBaseFields,
   name: z.string(),
   types: z.array(z.string()),
@@ -62,6 +63,8 @@ export const syncCategorySchema = z.object({
 });
 
 export const syncTransactionSchema = z.object({
+  refuel_vehicle_id: optionalNullableString,
+  refuel_odometer_km: z.number().int().nullable().optional(),
   ...syncBaseFields,
   type: z.enum(['EXPENSE', 'INCOME', 'TRANSFER']),
   total_amount: decimalLike,
@@ -105,6 +108,13 @@ export const syncTransactionSchema = z.object({
 });
 
 export const syncTransactionSplitSchema = z.object({
+  refuel: z.object({
+    grade: z.enum(['LPG', 'Pb95', 'Pb98', 'ON', 'ON premium']),
+    basis: z.enum(['litres', 'unit_price']),
+    value: decimalLike,
+    full: z.boolean(),
+    gap: z.boolean(),
+  }).nullable().optional(),
   ...syncBaseFields,
   transaction_id: z.string().nullable(),
   category_id: z.string().nullable(),
@@ -326,6 +336,7 @@ export const syncResponseSchema = z.object({
   conflicts: z.array(syncConflictSchema).optional().default([]),
   errors: z.array(syncErrorSchema).optional().default([]),
   server_changes: z.object({
+    vehicles: z.array(z.object({ ...syncBaseFields, name: z.string(), tanks: z.array(z.string()), archived: z.boolean() })).optional().default([]),
     accounts: z.array(syncAccountSchema),
     account_budgets: z.array(syncAccountBudgetSchema).optional().default([]),
     categories: z.array(syncCategorySchema),

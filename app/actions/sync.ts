@@ -875,6 +875,7 @@ async function executeUpdateTransactionAction(input: unknown): Promise<ActionRes
 
   const transaction = changes.transactions.find(t => t.id === data.id && !t.deleted_at);
   if (!transaction) return { ok: false, message: 'Nie znaleziono transakcji.' };
+  if (transaction.refuel_vehicle_id) return { ok: false, message: 'Edytuj wydatek z tankowaniem w aplikacji mobilnej.' };
   if (transaction.version !== data.expectedVersion) return { ok: false, message: 'Transakcja zmieniła się na innym urządzeniu. Odśwież dane przed zapisem.' };
 
   const fromAccount = changes.accounts.find(a => a.id === data.accountId && !a.deleted_at && (a.is_active || a.id === transaction.from_account_id));
