@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { ArrowDownCircle, ArrowUpCircle, ArrowRight, BriefcaseBusiness, Coins, LineChart, Pencil, Plus, ShoppingCart, Trash2, X } from 'lucide-react';
+import { ArrowDownCircle, ArrowUpCircle, ArrowLeftRight, ArrowRight, BriefcaseBusiness, Coins, LineChart, Pencil, Plus, ShoppingCart, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   createAccountAction,
@@ -668,10 +668,11 @@ function HoldingFormModal({
   return (
     <ModalShell title={holding ? 'Skoryguj stan' : selecting ? 'Wybierz instrument' : manualEntry ? 'Instrument ręczny' : 'Zapisz posiadane jednostki'}
       subtitle={account ? `${account.name} · ${account.currency}` : undefined} onClose={onClose} selection={selecting} busy={isPending}
-      headerAction={!holding && accounts.length > 1 && <button type="button" className={pickerStyles.link} disabled={isPending} onClick={() => {
+      headerAction={!holding && accounts.length > 1 && <button type="button" className={`${pickerStyles.link} ${pickerStyles.switchAccount}`}
+        disabled={isPending} aria-label="Zmień rachunek" title="Zmień rachunek" onClick={() => {
         setConfirmedMatch(null);
         setAccountId('');
-      }}>Zmień rachunek</button>}
+      }}><span>Zmień rachunek</span><ArrowLeftRight size={16} aria-hidden="true" /></button>}
       footer={!selecting && <>
         <button type="submit" form={formId} className={pickerStyles.primary} disabled={isPending}>{isPending ? 'Zapisywanie…' : holding ? 'Zapisz korektę' : 'Zapisz stan'}</button>
         {holding && <button type="button" aria-label="Usuń pozycję" className={pickerStyles.close} onClick={remove} disabled={isPending}><Trash2 size={18} /></button>}
@@ -699,9 +700,9 @@ function HoldingFormModal({
             <strong>{chosenInstrument.name}</strong>
             <small>{[chosenInstrument.symbol, chosenInstrument.exchange, chosenInstrument.currency].filter(Boolean).join(' · ')}</small>
           </div>
-          <button type="button" className={pickerStyles.link} onClick={() => {
+          <button type="button" className={pickerStyles.link} aria-label="Zmień instrument" onClick={() => {
             setChosenInstrument(null); setSearchQuery(''); setSymbol(''); setName(''); setUnitPrice(''); setConfirmedMatch(null); setSearchScope('local'); setSearchPartial(false);
-          }}>Zmień instrument</button>
+          }}><span className={pickerStyles.changeLong}>Zmień instrument</span><span className={pickerStyles.changeShort} aria-hidden="true">Zmień</span></button>
         </div>}
         {selecting && <>
         <div className={pickerStyles.searchActions}>

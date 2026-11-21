@@ -65,14 +65,15 @@
 }
 .costField > div { display: grid; grid-template-columns: minmax(0, 1fr) 4rem; gap: 4px; }
 .costField .currency { padding-inline-start: 6px; border-inline-start: 1px solid #d6d2e2; }
-.costField :is(input, select):focus-visible { outline: 2px solid #5040bd; outline-offset: -2px; border-radius: 4px; }
 .field:focus-within { outline: 2px solid #5040bd; outline-offset: 1px; }
+.costField .currency:focus-visible { background: #efedfb; }
 .field:has([aria-invalid="true"]) { border-color: #a5461d; }
-.field:not(.costField) :is(input, select):focus { outline: none; }
+.field :is(input, select):focus { outline: none; }
 .card :is(button, summary, .confirm input):focus-visible { outline: 2px solid #5040bd; outline-offset: 2px; }
 .close, .link, .primary, .accountChoice { border: 0; min-height: 44px; border-radius: 9px; }
 .close { flex: none; min-width: 44px; display: grid; place-items: center; background: transparent; color: #4c4666; }
 .link { justify-self: start; background: transparent; color: #46369e; padding: 2px 8px; font-size: .875rem; font-weight: 700; }
+.switchAccount svg, .changeShort { display: none; }
 .link:hover, .close:hover, .accountChoice:hover { background: #eeebfb; }
 .instrument, .accountChoice { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .instrument { flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid #e8e5f0; }
@@ -122,8 +123,11 @@
 
 @media (max-width: 360px) {
   .columns { grid-template-columns: 1fr; }
-  .header { flex-wrap: wrap; column-gap: 4px; }
+  .header { column-gap: 4px; }
   .header p { font-size: .75rem; }
-  .header .link { padding-inline: 4px; font-size: .75rem; }
-  .instrument .link { margin-left: 46px; min-height: 36px; }
+  .switchAccount { display: grid; place-items: center; min-width: 44px; padding: 0; }
+  .switchAccount svg, .changeShort { display: inline; }
+  .switchAccount span, .changeLong { display: none; }
+  .instrumentIdentity { min-width: 0; }
+  .instrument .link { margin-inline-start: auto; padding-inline: 4px; font-size: .75rem; }
 }
