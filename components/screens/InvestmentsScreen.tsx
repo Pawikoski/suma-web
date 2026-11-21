@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useTransition } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ArrowDownCircle, ArrowUpCircle, ArrowRight, BriefcaseBusiness, Coins, LineChart, Pencil, Plus, ShoppingCart, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -96,10 +96,15 @@ function InstrumentResults({ suggestions, onChoose, enabled }: { suggestions: In
   return <div ref={resultsRef} style={{ display: 'grid', gap: 10 }}>
     {[...groups].map(([id, items]) => <section key={id} aria-label={items[0].name}
       className={pickerStyles.result}>
-      <strong style={{ display: 'block', color: T.dark, lineHeight: 1.45 }}>{items[0].name}</strong>
-      {items[0].matchReason === 'local_unconfirmed' && <small style={{ display: 'block', color: T.muted }}>Posiadana pozycja bez potwierdzonego notowania</small>}
-      {items[0].matchReason === 'similar_name' && <small style={{ color: T.muted }}>Podobna nazwa — sprawdź, czy to właściwe aktywo</small>}
-      <small style={{ color: T.muted }}>{[items[0].type === 'ETF' ? 'ETF' : items[0].type === 'CRYPTO' ? 'Krypto' : items[0].type === 'METAL' ? 'Metale' : 'Akcje', items[0].isin].filter(Boolean).join(' · ')}</small>
+      <div className={pickerStyles.resultIdentity}>
+        <span className={pickerStyles.mark} aria-hidden="true">{items[0].symbol.slice(0, 1)}</span>
+        <div>
+          <strong>{items[0].name}</strong>
+          <small>{[items[0].symbol, items[0].exchange, items[0].currency].filter(Boolean).join(' · ')}</small>
+          {items[0].matchReason === 'local_unconfirmed' && <small>Posiadana pozycja bez potwierdzonego notowania</small>}
+          {items[0].matchReason === 'similar_name' && <small>Podobna nazwa — sprawdź, czy to właściwe aktywo</small>}
+        </div>
+      </div>
       <div role="group" aria-label={`Notowania ${items[0].name}`}>{listing(items[0])}</div>
       {items.length > 1 && <details>
         <summary style={{ color: T.accent, cursor: 'pointer', padding: '8px 0' }}>Inne giełdy ({items.length - 1})</summary>
@@ -470,13 +475,17 @@ function InvestmentAccountForm({ baseCurrency, onClose, onSaved }: {
   onClose: () => void;
   onSaved: (id: string) => void;
 }) {
+  const formId = useId();
   const [name, setName] = useState('');
   const [currency, setCurrency] = useState(baseCurrency);
   const [error, setError] = useState('');
   const [pending, startTransition] = useTransition();
 
-  return <ModalShell title="Twój rachunek inwestycyjny" busy={pending} onClose={onClose}>
-    <form method="post" className={pickerStyles.form} onSubmit={event => {
+  return <ModalShell title="Twój rachunek inwestycyjny" busy={pending} onClose={onClose}
+    footer={<button className={pickerStyles.primary} type="submit" form={formId} disabled={pending}>
+      {pending ? 'Zapisywanie…' : 'Utwórz rachunek'}
+    </button>}>
+    <form id={formId} method="post" className={pickerStyles.form} onSubmit={event => {
       event.preventDefault();
       if (pending || !name.trim() || currency.trim().length < 3) return;
       setError('');
@@ -494,9 +503,6 @@ function InvestmentAccountForm({ baseCurrency, onClose, onSaved }: {
       </label>
       <dl className={pickerStyles.summary}><SummaryRow label="Wolne środki na początku"><PrivacyAmount amount={0} currency={currency} /></SummaryRow></dl>
       {error && <p role="alert" className={pickerStyles.warning}>{error}</p>}
-      <div className={pickerStyles.footer}>
-        <button className={pickerStyles.primary} type="submit" disabled={pending}>{pending ? 'Zapisywanie…' : 'Utwórz rachunek'}</button>
-      </div>
     </form>
   </ModalShell>;
 }
@@ -520,6 +526,7 @@ function HoldingFormModal({
   holding?: InvestmentHolding;
   onClose: () => void;
 }) {
+  const formId = useId();
   const router = useRouter();
   const [accountId, setAccountId] = useState<string>(holding?.accountId ?? initialAccountId ?? (accounts.length === 1 ? accounts[0].id : ''));
   const [symbol, setSymbol] = useState(holding?.symbol ?? '');
@@ -659,13 +666,17 @@ function HoldingFormModal({
   );
 
   return (
-    <ModalShell title={holding ? 'Skoryguj stan' : selecting ? 'Wybierz aktywo' : manualEntry ? 'Instrument ręczny' : 'Zapisz posiadane jednostki'}
-      subtitle={account ? `${account.name} · ${account.currency}` : undefined} onClose={onClose} selection={selecting} busy={isPending}>
-      <form method="post" className={pickerStyles.form} onSubmit={event => { event.preventDefault(); if (!selecting) submit(); }}>
-        {!holding && accounts.length > 1 && <button type="button" className={pickerStyles.link} onClick={() => {
-          setConfirmedMatch(null);
-          setAccountId('');
-        }}>Zmień rachunek</button>}
+    <ModalShell title={holding ? 'Skoryguj stan' : selecting ? 'Wybierz instrument' : manualEntry ? 'Instrument ręczny' : 'Zapisz posiadane jednostki'}
+      subtitle={account ? `${account.name} · ${account.currency}` : undefined} onClose={onClose} selection={selecting} busy={isPending}
+      headerAction={!holding && accounts.length > 1 && <button type="button" className={pickerStyles.link} disabled={isPending} onClick={() => {
+        setConfirmedMatch(null);
+        setAccountId('');
+      }}>Zmień rachunek</button>}
+      footer={!selecting && <>
+        <button type="submit" form={formId} className={pickerStyles.primary} disabled={isPending}>{isPending ? 'Zapisywanie…' : holding ? 'Zapisz korektę' : 'Zapisz stan'}</button>
+        {holding && <button type="button" aria-label="Usuń pozycję" className={pickerStyles.close} onClick={remove} disabled={isPending}><Trash2 size={18} /></button>}
+      </>}>
+      <form id={formId} method="post" className={pickerStyles.form} onSubmit={event => { event.preventDefault(); if (!selecting) submit(); }}>
         {holding && accounts.length > 1 && <label className={pickerStyles.field}>Rachunek inwestycyjny
           <select name="account" value={accountId} onChange={event => setAccountId(event.target.value)}>
             {accounts.map(item => <option key={item.id} value={item.id}>{item.name} · {item.currency}</option>)}
@@ -684,15 +695,14 @@ function HoldingFormModal({
         )}
         {chosenInstrument && <div className={pickerStyles.instrument}>
           <span className={pickerStyles.mark} aria-hidden="true">{chosenInstrument.symbol.slice(0, 1)}</span>
-          <div>
-          <strong style={{ display: 'block', color: T.dark }}>{chosenInstrument.name}</strong>
-          <div style={{ color: T.muted, fontSize: 13, marginTop: 6 }}>
-            {[chosenInstrument.symbol, chosenInstrument.exchange, chosenInstrument.currency].filter(Boolean).join(' · ')}
+          <div className={pickerStyles.instrumentIdentity}>
+            <strong>{chosenInstrument.name}</strong>
+            <small>{[chosenInstrument.symbol, chosenInstrument.exchange, chosenInstrument.currency].filter(Boolean).join(' · ')}</small>
           </div>
-          <button type="button" style={{ ...secondaryButtonStyle, marginTop: 12 }} onClick={() => {
+          <button type="button" className={pickerStyles.link} onClick={() => {
             setChosenInstrument(null); setSearchQuery(''); setSymbol(''); setName(''); setUnitPrice(''); setConfirmedMatch(null); setSearchScope('local'); setSearchPartial(false);
           }}>Zmień instrument</button>
-        </div></div>}
+        </div>}
         {selecting && <>
         <div className={pickerStyles.searchActions}>
           <label className={pickerStyles.field}>Typ aktywów
@@ -736,35 +746,34 @@ function HoldingFormModal({
               {Object.entries(TYPE_META).map(([type, meta]) => <option key={type} value={type}>{meta.label}</option>)}
             </select>
           </label>}
-          <label className={pickerStyles.field}>{matchingHolding ? 'Dodaję jednostki do stanu' : 'Łącznie posiadam'}
-            <input name="quantity" autoFocus={Boolean(chosenInstrument)} type="number" inputMode="decimal" required min={Number.MIN_VALUE} step="any" value={quantity} onChange={event => setQuantity(event.target.value)} />
-          </label>
           <div className={pickerStyles.columns}>
-            <label className={pickerStyles.field}>Historyczny koszt jednostki · {currency || 'waluta kosztu'}
-              <input name="price" aria-describedby="holding-cost-hint" type="number" inputMode="decimal" min="0" step="any" value={unitPrice} onChange={event => setUnitPrice(event.target.value)} />
+            <label className={pickerStyles.field}>{matchingHolding ? 'Dodaję jednostki do stanu' : 'Łącznie posiadam'}
+              <input name="quantity" autoFocus={Boolean(chosenInstrument)} type="number" inputMode="decimal" required min={Number.MIN_VALUE} step="any" value={quantity} onChange={event => setQuantity(event.target.value)} />
             </label>
-            <label className={pickerStyles.field}>Waluta kosztu
-              <input name="currency" required minLength={3} maxLength={12} aria-describedby="holding-cost-hint" value={currency} onChange={event => { setCurrency(event.target.value.toUpperCase()); setUnitPrice(''); }} />
-            </label>
+            <div className={`${pickerStyles.field} ${pickerStyles.costField}`}>
+              <label htmlFor={`${formId}-price`}>Historyczny koszt jednostki</label>
+              <div>
+                <input id={`${formId}-price`} name="price" aria-describedby="holding-cost-hint" type="number" inputMode="decimal" min="0" step="any" value={unitPrice} onChange={event => setUnitPrice(event.target.value)} />
+                <input name="currency" aria-label="Waluta kosztu" className={pickerStyles.currency} required minLength={3} maxLength={12}
+                  aria-describedby="holding-cost-hint" value={currency} onChange={event => { setCurrency(event.target.value.toUpperCase()); setUnitPrice(''); }} />
+              </div>
+            </div>
           </div>
-          <p id="holding-cost-hint" className={pickerStyles.hint}>Podaj koszt z wyciągu. Zmiana waluty wymaga ponownego podania kosztu. Puste pole oznacza nieznany koszt.</p>
-          {matchingHolding && <label className={pickerStyles.confirm}>
+          <p id="holding-cost-hint" className={pickerStyles.hint}>Koszt z wyciągu możesz uzupełnić później. Po zmianie waluty wpisz go ponownie.</p>
+          {matchingHolding && <label className={`${pickerStyles.confirm} ${pickerStyles.confirmTint}`}>
             <input name="confirm-match" type="checkbox" required checked={confirmedMatch === matchingHolding.id} onChange={event => setConfirmedMatch(event.target.checked ? matchingHolding.id : null)} />
             Dodam te jednostki do istniejącej pozycji {matchingHolding.symbol}.
           </label>}
-          <dl className={pickerStyles.summary}>
+          <dl className={pickerStyles.rows}>
             {matchingHolding && <SummaryRow label="Liczba jednostek po zapisie"><PrivateQuantity value={matchingHolding.quantity + quantityValue} /></SummaryRow>}
             <SummaryRow label={matchingHolding ? 'Koszt dodawanych jednostek' : 'Łączny koszt'}>{costBasisKnown && Number.isFinite(openingValue) ? <PrivacyAmount amount={openingValue} currency={currency} /> : 'Koszt nieznany'}</SummaryRow>
-            <SummaryRow label="Wpływ na wolne środki">Bez zmian</SummaryRow>
+            <SummaryRow label="Rachunek">{account?.currency}</SummaryRow>
           </dl>
+          <p className={pickerStyles.note}>Wpływ na wolne środki: <strong>Bez zmian</strong></p>
           <details className={pickerStyles.details}><summary>Notatka opcjonalna</summary>
             <label className={pickerStyles.field}>Notatka inwestycji<input name="notes" maxLength={500} value={notes} onChange={event => setNotes(event.target.value)} /></label>
           </details>
           {formError && <p role="alert" className={pickerStyles.warning}>{formError}</p>}
-          <div className={pickerStyles.footer}>
-            <button type="submit" className={pickerStyles.primary} disabled={isPending}>{isPending ? 'Zapisywanie…' : holding ? 'Zapisz korektę' : 'Zapisz stan'}</button>
-            {holding && <button type="button" aria-label="Usuń pozycję" className={pickerStyles.close} onClick={remove} disabled={isPending}><Trash2 size={18} /></button>}
-          </div>
         </>}
       </form>
     </ModalShell>
@@ -772,6 +781,7 @@ function HoldingFormModal({
 }
 
 function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holding: InvestmentHolding; account: Account | null; type: 'BUY' | 'SELL'; suggestedPrice?: number; onClose: () => void }) {
+  const formId = useId();
   const router = useRouter();
   const [quantity, setQuantity] = useState('');
   const [unitPrice, setUnitPrice] = useState('');
@@ -813,8 +823,13 @@ function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holdi
   };
 
   return (
-    <ModalShell title={title} subtitle={account ? `${account.name} · ${currency}` : undefined} onClose={onClose} busy={isPending}>
-      <form method="post" className={pickerStyles.form} onSubmit={event => { event.preventDefault(); submit(); }}>
+    <ModalShell title={title} subtitle={account ? `${account.name} · ${currency}` : undefined} onClose={onClose} busy={isPending}
+      footer={
+        <button type="submit" form={formId} disabled={isPending || isTooMuch || isInsufficientCash || !account} className={pickerStyles.primary}>
+          {isPending ? 'Zapisywanie…' : buy ? 'Zapisz zakup' : 'Zapisz sprzedaż'}
+        </button>
+      }>
+      <form id={formId} method="post" className={pickerStyles.form} onSubmit={event => { event.preventDefault(); submit(); }}>
         <div className={pickerStyles.instrument}>
           <span className={pickerStyles.mark} aria-hidden="true">{holding.symbol.slice(0, 1)}</span>
           <div><strong>{holding.name}</strong><small>{holding.symbol} · {TYPE_META[holding.investmentType].label}</small></div>
@@ -835,25 +850,20 @@ function TradeModal({ holding, account, type, suggestedPrice, onClose }: { holdi
         </div>
         {suggestedPrice !== undefined && <p id="trade-quote" className={pickerStyles.hint}>Cena rynkowa w walucie rachunku: <PrivacyAmount amount={suggestedPrice} currency={currency} />. Wpisz cenę z potwierdzenia brokera.</p>}
         {!account && <p role="alert" className={pickerStyles.warning}>Nie znaleziono aktywnego rachunku dla tej pozycji.</p>}
-        <dl className={pickerStyles.summary}>
+        <dl className={pickerStyles.rows}>
           <SummaryRow label={buy ? 'Obciążenie rachunku' : 'Wpływ na rachunek'}><PrivacyAmount amount={operationValue} currency={currency} /></SummaryRow>
-          <SummaryRow label="Dostępne wolne środki"><PrivacyAmount amount={freeCash} currency={currency} /></SummaryRow>
           {!isTooMuch && !isInsufficientCash && <>
+            <SummaryRow label="Dostępne wolne środki"><PrivacyAmount amount={freeCash} currency={currency} /></SummaryRow>
             <SummaryRow label="Wolne środki po zapisie"><PrivacyAmount amount={freeCash + (buy ? -operationValue : operationValue)} currency={currency} /></SummaryRow>
             <SummaryRow label="Jednostki po zapisie"><PrivateQuantity value={holding.quantity + (buy ? quantityValue : -quantityValue)} /></SummaryRow>
           </>}
         </dl>
-        {isInsufficientCash && <p id="trade-error" role="alert" className={pickerStyles.warning}>Brakuje <PrivacyAmount amount={operationValue - freeCash} currency={currency} /> na tym rachunku.</p>}
+        {isInsufficientCash && <p id="trade-error" role="alert" className={pickerStyles.warning}>Brakuje <PrivacyAmount amount={operationValue - freeCash} currency={currency} />  na tym rachunku. Dostępne środki: <PrivacyAmount amount={freeCash} currency={currency} />.</p>}
         {isTooMuch && <p id="trade-error" role="alert" className={pickerStyles.warning}>Możesz sprzedać najwyżej <PrivateQuantity value={holding.quantity} /> jedn.</p>}
         <details className={pickerStyles.details}><summary>Notatka opcjonalna</summary>
           <label className={pickerStyles.field}>Notatka operacji<input name="notes" maxLength={500} value={notes} onChange={event => setNotes(event.target.value)} /></label>
         </details>
         {formError && <p role="alert" className={pickerStyles.warning}>{formError}</p>}
-        <div className={pickerStyles.footer}>
-          <button type="submit" disabled={isPending || isTooMuch || isInsufficientCash || !account} className={pickerStyles.primary}>
-            {isPending ? 'Zapisywanie…' : buy ? 'Zapisz zakup' : 'Zapisz sprzedaż'}
-          </button>
-        </div>
       </form>
     </ModalShell>
   );
@@ -863,8 +873,9 @@ function SummaryRow({ label, children }: { label: string; children: React.ReactN
   return <div><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-function ModalShell({ title, subtitle, onClose, children, selection = false, busy = false }: {
-  title: string; subtitle?: string; onClose: () => void; children: React.ReactNode; selection?: boolean; busy?: boolean;
+function ModalShell({ title, subtitle, onClose, children, headerAction, footer, selection = false, busy = false }: {
+  title: string; subtitle?: string; onClose: () => void; children: React.ReactNode; headerAction?: React.ReactNode; footer?: React.ReactNode;
+  selection?: boolean; busy?: boolean;
 }) {
   const [returnFocus] = useState(() => typeof document === 'undefined' ? null : document.activeElement);
   return (
@@ -877,13 +888,15 @@ function ModalShell({ title, subtitle, onClose, children, selection = false, bus
             if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus();
           }}>
           <header className={pickerStyles.header}>
-            <div>
-              {subtitle && <p>{subtitle}</p>}
-              <Dialog.Title>{title}</Dialog.Title>
-            </div>
-            <Dialog.Close className={pickerStyles.close} disabled={busy} aria-label="Zamknij"><X size={20} /></Dialog.Close>
+            <p title={subtitle}><span className={pickerStyles.brand}>Suma</span><span aria-hidden="true"> / </span>{subtitle ?? 'Inwestycje'}</p>
+            {headerAction}
+            <Dialog.Close className={pickerStyles.close} disabled={busy} aria-label="Zamknij"><X size={18} /></Dialog.Close>
           </header>
-          <div className={pickerStyles.body}>{children}</div>
+          <div className={pickerStyles.body}>
+            <Dialog.Title className={pickerStyles.title}>{title}</Dialog.Title>
+            {children}
+          </div>
+          {footer && <div className={pickerStyles.footer}>{footer}</div>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

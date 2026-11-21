@@ -149,7 +149,7 @@ describe('InvestmentsScreen', () => {
     expect(screen.getByRole('dialog', { name: 'Gdzie dodać inwestycję?' })).toBeVisible();
     expect(screen.queryByLabelText('Szukaj aktywów')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Broker EUR/ }));
-    expect(screen.getByRole('dialog', { name: 'Wybierz aktywo' })).toHaveTextContent('Broker EUR · EUR');
+    expect(screen.getByRole('dialog', { name: 'Wybierz instrument' })).toHaveTextContent('Broker EUR · EUR');
     expect(screen.queryByText('Posiadana pozycja bez potwierdzonego notowania')).not.toBeInTheDocument();
   });
 
@@ -172,7 +172,7 @@ describe('InvestmentsScreen', () => {
     const user = userEvent.setup();
     render(<InvestmentsScreen />);
     await user.click(screen.getAllByRole('button', { name: 'Dodaj inwestycję' })[0]);
-    expect(screen.getByRole('dialog', { name: 'Wybierz aktywo' })).toBeVisible();
+    expect(screen.getByRole('dialog', { name: 'Wybierz instrument' })).toBeVisible();
     expect(screen.getByText('Ostatnio wybrane i posiadane')).toBeVisible();
     expect(screen.getByText('Posiadana pozycja bez potwierdzonego notowania')).toBeVisible();
     expect(screen.queryByLabelText('Łącznie posiadam')).not.toBeInTheDocument();
