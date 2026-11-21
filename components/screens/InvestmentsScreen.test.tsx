@@ -15,6 +15,7 @@ vi.mock('sonner', () => ({
 }));
 
 vi.mock('@/app/actions/sync', () => ({
+  createAccountAction: vi.fn(),
   createInvestmentHoldingAction: vi.fn(),
   deleteInvestmentHoldingAction: vi.fn(),
   tradeInvestmentHoldingAction: vi.fn(),
@@ -335,12 +336,15 @@ describe('InvestmentsScreen', () => {
     expect(mockedSearch).toHaveBeenCalledWith({ query: 'iwda', investmentType: 'ALL' });
   });
 
-  it('links the empty no-account state back to accounts', () => {
+  it('starts creation of a first investment account from the empty portfolio', async () => {
+    const user = userEvent.setup();
     mockPortfolioData({ accounts: [], investmentHoldings: [] });
     render(<InvestmentsScreen />);
 
     expect(screen.getByRole('heading', { name: 'Brak kont inwestycyjnych' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Przejdź do kont' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Dodaj rachunek inwestycyjny' }));
+    expect(screen.getByRole('dialog', { name: 'Twój rachunek inwestycyjny' })).toBeVisible();
+    expect(screen.getByLabelText('Waluta rachunku')).toHaveValue('PLN');
   });
 
   it.each([null, '2026-11-11T02:40:00Z'])('labels crypto search quotes without inventing a closing session (%s)', async (asOf) => {

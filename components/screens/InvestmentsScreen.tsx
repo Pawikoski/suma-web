@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ArrowDownCircle, ArrowUpCircle, ArrowRight, BriefcaseBusiness, Coins, LineChart, Pencil, Plus, ShoppingCart, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  createAccountAction,
   createInvestmentHoldingAction,
   deleteInvestmentHoldingAction,
   tradeInvestmentHoldingAction,
@@ -118,6 +119,7 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
   const [quotes, setQuotes] = useState<HoldingQuotes>({});
   const [accountId, setAccountId] = useState(initialAccountId);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const [editingHolding, setEditingHolding] = useState<InvestmentHolding | null>(null);
   const [tradeHolding, setTradeHolding] = useState<{ holding: InvestmentHolding; type: 'BUY' | 'SELL' } | null>(null);
   const investmentAccounts = accounts.filter(account => account.rawType === 'INVESTMENT' && account.category !== 'LIABILITY' && !account.deletedAt);
@@ -176,10 +178,17 @@ export default function InvestmentsScreen({ initialAccountId = 'all' }: { initia
             <LineChart size={34} color={T.accent} />
           </div>
           <h1 style={{ fontSize: 24, color: T.dark, marginBottom: 8 }}>Brak kont inwestycyjnych</h1>
-          <p style={{ fontSize: 14, color: T.muted, lineHeight: 1.5 }}>Dodaj konto typu Inwestycje w sekcji Konta, a potem wróć tutaj, żeby prowadzić pozycje, wolne środki i historię operacji.</p>
-          <button onClick={() => router.push(`/accounts?month=${activeMonth}`)} style={{ ...primaryButtonStyle, margin: '18px auto 0' }}>
-            <BriefcaseBusiness size={16} color="white" /> Przejdź do kont
+          <p style={{ fontSize: 14, color: T.muted, lineHeight: 1.5 }}>Zapisz w Sumie inwestycje, które masz u brokera. Dodaj rachunek, żeby wprowadzić pierwszą pozycję.</p>
+          <button onClick={() => setCreateAccountOpen(true)} style={{ ...primaryButtonStyle, margin: '18px auto 0' }}>
+            <BriefcaseBusiness size={16} color="white" /> Dodaj rachunek inwestycyjny
           </button>
+          {createAccountOpen && <InvestmentAccountForm baseCurrency={baseCurrency} onClose={() => setCreateAccountOpen(false)}
+            onSaved={id => {
+              setCreateAccountOpen(false);
+              setAccountId(id);
+              setIsCreateOpen(true);
+              router.refresh();
+            }} />}
         </div>
       </div>
     );
@@ -454,6 +463,42 @@ function chipStyle(active: boolean): React.CSSProperties {
     fontWeight: 800,
     whiteSpace: 'nowrap',
   };
+}
+
+function InvestmentAccountForm({ baseCurrency, onClose, onSaved }: {
+  baseCurrency: string;
+  onClose: () => void;
+  onSaved: (id: string) => void;
+}) {
+  const [name, setName] = useState('');
+  const [currency, setCurrency] = useState(baseCurrency);
+  const [error, setError] = useState('');
+  const [pending, startTransition] = useTransition();
+
+  return <ModalShell title="Twój rachunek inwestycyjny" busy={pending} onClose={onClose}>
+    <form method="post" className={pickerStyles.form} onSubmit={event => {
+      event.preventDefault();
+      if (pending || !name.trim() || currency.trim().length < 3) return;
+      setError('');
+      startTransition(async () => {
+        const result = await createAccountAction({ name, currency, type: 'INVESTMENT', balance: 0 });
+        if (result.ok && result.id) onSaved(result.id);
+        else setError(result.message);
+      });
+    }}>
+      <label className={pickerStyles.field}>Nazwa rachunku
+        <input name="name" autoFocus required maxLength={120} value={name} onChange={event => setName(event.target.value)} />
+      </label>
+      <label className={pickerStyles.field}>Waluta rachunku
+        <input name="currency" required minLength={3} maxLength={12} value={currency} onChange={event => setCurrency(event.target.value.toUpperCase())} />
+      </label>
+      <dl className={pickerStyles.summary}><SummaryRow label="Wolne środki na początku"><PrivacyAmount amount={0} currency={currency} /></SummaryRow></dl>
+      {error && <p role="alert" className={pickerStyles.warning}>{error}</p>}
+      <div className={pickerStyles.footer}>
+        <button className={pickerStyles.primary} type="submit" disabled={pending}>{pending ? 'Zapisywanie…' : 'Utwórz rachunek'}</button>
+      </div>
+    </form>
+  </ModalShell>;
 }
 
 function HoldingFormModal({
