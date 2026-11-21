@@ -483,7 +483,7 @@ function InvestmentAccountForm({ baseCurrency, onClose, onSaved }: {
       startTransition(async () => {
         const result = await createAccountAction({ name, currency, type: 'INVESTMENT', balance: 0 });
         if (result.ok && result.id) onSaved(result.id);
-        else setError(result.message);
+        else setError(result.message ?? 'Nie udało się otworzyć rachunku po zapisie.');
       });
     }}>
       <label className={pickerStyles.field}>Nazwa rachunku
