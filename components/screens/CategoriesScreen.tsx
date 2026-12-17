@@ -245,6 +245,7 @@ function CategoryFormModal({ category, categories, onClose }: { category?: Categ
   const [name, setName] = useState(category?.name ?? '');
   const [expense, setExpense] = useState(category ? category.types.includes('EXPENSE') : true);
   const [income, setIncome] = useState(category ? category.types.includes('INCOME') : false);
+  const [netInSummary, setNetInSummary] = useState(category?.netInSummary ?? false);
   const [iconName, setIconName] = useState(normalizeCategoryIconName(category?.icon ?? 'Category') ?? category?.icon ?? 'Category');
   const [iconBg, setIconBg] = useState(category?.bg ?? '#F3F4F6');
   const [iconColor, setIconColor] = useState(category?.color ?? '#6B7280');
@@ -286,6 +287,7 @@ function CategoryFormModal({ category, categories, onClose }: { category?: Categ
         id: category?.id,
         name,
         types: selectedTypes,
+        netInSummary: expense && income && netInSummary,
         iconName,
         iconBg,
         iconColor,
@@ -325,6 +327,16 @@ function CategoryFormModal({ category, categories, onClose }: { category?: Categ
               Przychód
             </label>
           </div>
+          {expense && income && (
+            <label style={checkStyle}>
+              <input type="checkbox" checked={netInSummary} onChange={event => setNetInSummary(event.target.checked)} />
+              <span>Pokaż tylko wynik
+                <small style={{ display: 'block', color: T.muted, fontWeight: 400 }}>
+                  Do podsumowań trafi tylko różnica między przychodami a wydatkami tej kategorii.
+                </small>
+              </span>
+            </label>
+          )}
           <select aria-label="Kategoria nadrzędna" value={parentCategoryId} onChange={event => setParentCategoryId(event.target.value)} style={inputStyle}>
             <option value="">Bez rodzica</option>
             {rootCategories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}

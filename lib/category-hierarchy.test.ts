@@ -22,6 +22,7 @@ const category = (overrides: Partial<Category>): Category => ({
   txCount: 0,
   parentCategoryId: null,
   isSystem: false,
+  isLocked: false,
   sortOrder: 1,
   updatedAt: '2026-05-01T00:00:00Z',
   deletedAt: null,

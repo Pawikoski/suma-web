@@ -263,6 +263,21 @@ function syncFixture(): SyncServerChanges {
 }
 
 describe('mapSyncData', () => {
+  it('keeps the original amounts when a synced mixed category offsets a custom summary amount', () => {
+    const fixture = syncFixture();
+    fixture.categories[0].types = ['EXPENSE', 'INCOME'];
+    fixture.categories[0].net_in_summary = true;
+    fixture.transactions[0].review_status = 'APPROVED';
+    fixture.transactions[1].date_time = '2026-05-10T12:00:00Z';
+    fixture.transactions[1].summary_amount = '15.00';
+    fixture.transaction_splits.push({
+      ...fixture.transaction_splits[0], id: 'split-sale', transaction_id: 'tx-old', amount: '50.00',
+    });
+    const data = mapSyncData(fixture, '2026-05');
+    expect(data.categories[0]).toMatchObject({ netInSummary: true, spent: 10.5, txCount: 2 });
+    expect(data.transactions.find(tx => tx.id === 'tx-old')).toMatchObject({ amount: 50, summaryAmount: 15 });
+  });
+
   it('uses the user preference as the base currency before account fallbacks', () => {
     const data = mapSyncData(syncFixture(), '2026-05', 'eur');
 

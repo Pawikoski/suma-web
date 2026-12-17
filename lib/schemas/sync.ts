@@ -44,6 +44,7 @@ export const syncAccountSchema = z.object({
 
 export const syncCategorySchema = z.object({
   is_fuel: z.boolean().optional(),
+  net_in_summary: z.boolean().optional(),
   ...syncBaseFields,
   name: z.string(),
   types: z.array(z.string()),

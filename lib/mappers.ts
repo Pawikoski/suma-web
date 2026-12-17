@@ -1,4 +1,5 @@
 import { SyncServerChanges } from './api-types';
+import { categoriesForMonth } from './period';
 import { Account, AccountBudget, AccountInterest, Category, InvestmentHolding, OverallBudget, RecurringTransaction, Settlement, Transaction } from './data';
 import { categoryDisplayName, fallbackCurrency } from './utils';
 
@@ -88,42 +89,22 @@ export function mapSyncData(data: SyncServerChanges, yearMonth: string, preferre
       .map(b => [b.category_id!, b])
   );
 
-  const txById = new Map(data.transactions.map(t => [t.id, t]));
-  const splitsForMonth = data.transaction_splits.filter(s => {
-    if (s.deleted_at) return false;
-    const tx = s.transaction_id ? txById.get(s.transaction_id) : null;
-    return tx && tx.date_time.startsWith(yearMonth) && !tx.deleted_at;
-  });
-
-  const spentByCategory = new Map<string, number>();
-  const countByCategory = new Map<string, Set<string>>();
-
-  for (const split of splitsForMonth) {
-    const tx = split.transaction_id ? txById.get(split.transaction_id) : null;
-    if (!tx || tx.type !== 'EXPENSE') continue;
-    if (!split.category_id || !split.transaction_id) continue;
-    const prev = spentByCategory.get(split.category_id) ?? 0;
-    spentByCategory.set(split.category_id, prev + parseFloat(split.amount));
-    const set = countByCategory.get(split.category_id) ?? new Set();
-    set.add(split.transaction_id);
-    countByCategory.set(split.category_id, set);
-  }
-
-  const categories: Category[] = data.categories
+  const categoryDefinitions: Category[] = data.categories
     .filter(c => !c.deleted_at)
     .sort((a, b) => a.sort_order - b.sort_order)
     .map(c => ({
       id: c.id,
       name: categoryDisplayName(c),
       types: c.types,
+      netInSummary: c.net_in_summary === true,
       icon: c.icon_name || '📦',
       bg: c.icon_bg || '#f8fafc',
       color: c.icon_color || '#64748b',
-      spent: spentByCategory.get(c.id) ?? 0,
+      spent: 0,
       budget: budgetByCategory.has(c.id) ? parseFloat(budgetByCategory.get(c.id)!.budget_amount) : null,
       budgetId: budgetByCategory.get(c.id)?.id ?? null,
       budgetVersion: budgetByCategory.get(c.id)?.version ?? null,
-      txCount: countByCategory.get(c.id)?.size ?? 0,
+      txCount: 0,
       parentCategoryId: c.parent_category_id,
       isSystem: c.is_system,
       isLocked: c.is_locked,
@@ -196,6 +177,7 @@ export function mapSyncData(data: SyncServerChanges, yearMonth: string, preferre
         type: t.type === 'EXPENSE' ? 'expense' : t.type === 'INCOME' ? 'income' : 'transfer',
         loc: t.location_name ?? undefined,
         countInSummary: t.count_in_summary,
+        summaryAmount: t.summary_amount == null ? null : Number(t.summary_amount),
         isFromNotificationParser: t.is_from_notification_parser,
         reviewStatus: t.review_status,
         parserNotificationKey: t.parser_notification_key,
@@ -212,6 +194,7 @@ export function mapSyncData(data: SyncServerChanges, yearMonth: string, preferre
       } satisfies Transaction;
     });
   const transactions = allTransactions.filter(t => t.date.startsWith(yearMonth));
+  const categories = categoriesForMonth(categoryDefinitions, transactions, yearMonth);
 
   const recurringTransactions: RecurringTransaction[] = (data.recurring_transactions ?? [])
     .filter(r => !r.deleted_at)

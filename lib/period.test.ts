@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { categoriesForMonth, filterTransactionsByMonth } from './period';
+import { categoriesForMonth, filterTransactionsByMonth, summarizePeriod } from './period';
 import { Category, Transaction } from './data';
 
 const category: Category = {
@@ -16,6 +16,7 @@ const category: Category = {
   txCount: 0,
   parentCategoryId: null,
   isSystem: false,
+  isLocked: false,
   sortOrder: 1,
   updatedAt: '2026-05-01T00:00:00Z',
   deletedAt: null,
@@ -90,5 +91,36 @@ describe('period helpers', () => {
     );
 
     expect(categories[0].spent).toBeCloseTo(1470);
+  });
+});
+
+describe('net category summaries', () => {
+  const trade = { ...category, types: ['INCOME', 'EXPENSE'], netInSummary: true };
+  const buy = transaction({ amount: -10000, splits: [{ id: 'buy', categoryId: trade.id, amount: 10000 }] });
+  const sell = (amount: number) => transaction({
+    id: 'sale', type: 'income', amount, accountId: 'other',
+    splits: [{ id: 'sold', categoryId: trade.id, amount }],
+  });
+  const identity = (amount: number) => amount;
+
+  it.each([[8000, 0, 2000], [10000, 0, 0], [12000, 2000, 0]])(
+    'nets a sale of %i across accounts', (amount, income, expense) => {
+      const result = summarizePeriod([trade], [buy, sell(amount)], identity);
+      expect(result).toMatchObject({ income, expense });
+      expect(result.spentByCategory.get(trade.id)).toBe(expense);
+      expect(result.countByCategory.get(trade.id)?.size).toBe(2);
+    },
+  );
+
+  it('only offsets the selected share and ignores unapproved sales', () => {
+    const mixed = transaction({ amount: -200, summaryAmount: 100, splits: [
+      { id: 'a', amount: 80, categoryId: trade.id }, { id: 'b', amount: 120, categoryId: 'other' },
+    ] });
+    const sales = [sell(60), { ...sell(80), reviewStatus: 'PENDING' }];
+    expect(summarizePeriod([trade], [mixed, ...sales], identity)).toMatchObject({ income: 20, expense: 60 });
+    expect(summarizePeriod([trade], [mixed, ...sales], identity, new Set([trade.id])))
+      .toMatchObject({ income: 20, expense: 0 });
+    expect(summarizePeriod([category], [buy, sell(8000)], identity))
+      .toMatchObject({ income: 8000, expense: 10000 });
   });
 });

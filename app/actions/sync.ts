@@ -117,6 +117,7 @@ const accountUpdateInputSchema = accountInputSchema.extend({
 });
 
 const categoryInputSchema = z.object({
+  netInSummary: z.boolean().optional(),
   name: z.string().trim().min(1, 'Podaj nazwę kategorii.').max(120),
   types: z.array(z.enum(['EXPENSE', 'INCOME'])).min(1, 'Wybierz typ kategorii.'),
   iconName: z.string().trim().min(1).max(120)
@@ -351,6 +352,8 @@ function categoryPayload(
     id: existing?.id ?? crypto.randomUUID(),
     name: data.name,
     types: Array.from(new Set(data.types)),
+    net_in_summary: data.types.includes('EXPENSE') && data.types.includes('INCOME')
+      && (data.netInSummary ?? existing?.net_in_summary ?? false),
     icon_name: data.iconName,
     icon_bg: data.iconBg,
     icon_color: data.iconColor,

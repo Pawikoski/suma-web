@@ -5,6 +5,8 @@ import { format, parse } from 'date-fns';
 import { pl } from 'date-fns/locale';
 import { T } from '@/lib/tokens';
 import { useActiveMonthData } from '@/lib/useActiveMonthData';
+import { summarizePeriod } from '@/lib/period';
+import { convertToBase } from '@/lib/fx';
 import { formatMoney } from '@/lib/utils';
 import Card from '@/components/ui/Card';
 import PrivacyAmount from '@/components/ui/PrivacyAmount';
@@ -27,19 +29,18 @@ function moneyTooltip(value: unknown, currency: string) {
 }
 
 export default function ReportsScreen() {
-  const { activeMonth, allTransactions, categories, baseCurrency } = useActiveMonthData();
+  const { activeMonth, allTransactions, categories, baseCurrency, fxRates, totals } = useActiveMonthData();
   const visibleTransactions = activeMonth === 'all'
     ? allTransactions
     : allTransactions.filter(tx => tx.date.startsWith(activeMonth));
-  const income = visibleTransactions.filter(tx => tx.type === 'income').reduce((sum, tx) => sum + tx.amount, 0);
-  const expense = Math.abs(visibleTransactions.filter(tx => tx.type === 'expense').reduce((sum, tx) => sum + tx.amount, 0));
+  const { income, expense } = totals;
   const net = income - expense;
 
   const months = Array.from(new Set(allTransactions.map(tx => monthKey(tx.date)))).sort().slice(-6);
   const trendData = months.map(month => {
     const monthTransactions = allTransactions.filter(tx => tx.date.startsWith(month));
-    const monthIncome = monthTransactions.filter(tx => tx.type === 'income').reduce((sum, tx) => sum + tx.amount, 0);
-    const monthExpense = Math.abs(monthTransactions.filter(tx => tx.type === 'expense').reduce((sum, tx) => sum + tx.amount, 0));
+    const { income: monthIncome, expense: monthExpense } = summarizePeriod(categories, monthTransactions,
+      (amount, currency) => convertToBase(amount, currency, baseCurrency, fxRates));
     return {
       month,
       label: monthLabel(month),

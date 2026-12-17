@@ -29,6 +29,7 @@ export interface Account {
 }
 
 export interface Category {
+  netInSummary?: boolean;
   id: string;
   name: string;
   types: string[];
@@ -51,6 +52,7 @@ export interface Category {
 }
 
 export interface Transaction {
+  summaryAmount?: number | null;
   refuelling?: {
     vehicle: string | null;
     odometerKm: number;

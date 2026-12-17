@@ -4,7 +4,7 @@ import { useEffect, useMemo } from 'react';
 import { parseAsString, useQueryState } from 'nuqs';
 import { useAppData } from './AppDataContext';
 import { convertToBase, sumInBase } from './fx';
-import { availableMonths, categoriesForMonth, filterTransactionsByMonth } from './period';
+import { availableMonths, categoriesForMonth, filterTransactionsByMonth, summarizePeriod } from './period';
 import { useSumaUiStore } from './stores/ui-store';
 
 export function useActiveMonthData() {
@@ -39,19 +39,15 @@ export function useActiveMonthData() {
     const netWorth = sumInBase(
       data.accounts.filter(account => account.includeInNetWorth), account => account.balance, account => account.currency, baseCurrency, fxRates,
     );
-    const income = sumInBase(
-      transactions.filter(tx => tx.type === 'income'), tx => tx.amount, tx => tx.currency, baseCurrency, fxRates,
-    );
-    const expense = sumInBase(
-      transactions.filter(tx => tx.type === 'expense'), tx => tx.amount, tx => tx.currency, baseCurrency, fxRates,
-    );
+    const summary = summarizePeriod(categories, transactions,
+      (amount, currency) => convertToBase(amount, currency, baseCurrency, fxRates));
     return {
       netWorth: netWorth.total,
-      income: income.total,
-      expense: Math.abs(expense.total),
-      skippedCurrencies: [...new Set([...netWorth.skipped, ...income.skipped, ...expense.skipped])].sort(),
+      income: summary.income,
+      expense: summary.expense,
+      skippedCurrencies: [...new Set([...netWorth.skipped, ...summary.skipped])].sort(),
     };
-  }, [data.accounts, transactions, baseCurrency, fxRates]);
+  }, [data.accounts, categories, transactions, baseCurrency, fxRates]);
 
   return {
     ...data,
